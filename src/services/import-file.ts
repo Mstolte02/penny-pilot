@@ -3,12 +3,13 @@ import { Platform } from 'react-native';
 import {
   buildImportPreview,
   buildImportPreviewFromRows,
+  type ImportCategoryGuess,
   type ImportCell,
   type ImportPreview,
 } from '@/services/csv-import';
 import type { StoredTransaction } from '@/services/finance-store';
 
-type GuessCategory = (item: string) => { category: string; subcategory: string | null } | null;
+type GuessCategory = (item: string) => ImportCategoryGuess | null;
 
 type PickedAsset = {
   name?: string | null;

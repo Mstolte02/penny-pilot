@@ -13,6 +13,7 @@ import { router } from 'expo-router';
 import { Alert, AppState, Platform } from 'react-native';
 
 import { BUDGET_STYLE_KEY, SETUP_COMPLETE_KEY, WIZARD_STATE_KEY } from '@/constants/penny-voice';
+import type { BankAccount } from '@/domain/finance';
 import { mobileBudgetPlan } from '@/data/personal-finance-template';
 import {
   avgForecast,
@@ -25,6 +26,7 @@ import {
 import { env } from '@/config/env';
 import { appStateService, authService, bankSyncService } from '@/services';
 import { buildBankTransactions, type CategorySource } from '@/services/bank-feed';
+import { guessFromRules } from '@/services/category-rules';
 
 /**
  * Local persistence for everything the user touches. Backed by AsyncStorage today
@@ -43,6 +45,11 @@ export type StoredTransaction = MobileTransaction & {
   categorySource?: CategorySource;
   /** Bank rows only: the charge has not posted yet. */
   pending?: boolean;
+  /**
+   * Keyword guesses and uncategorized imports stay on the radar until the user
+   * confirms them. Absent on older saved rows, which fall back to the category.
+   */
+  needsReview?: boolean;
 };
 
 export type BankSyncState = {
@@ -329,8 +336,13 @@ async function hasUserData(collections: Collections) {
 
 /** This phone has its own plan and the account has another. Only the user can choose. */
 function askRestoreOrKeep(savedAt: string): Promise<'restore' | 'push'> {
-  if (Platform.OS === 'web') return Promise.resolve('push');
   const when = new Date(savedAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+    const useSaved = window.confirm(
+      `Your account has a plan saved on ${when}. This browser has a different one.\n\nOK keeps the saved plan. Cancel replaces it with this browser's plan.`
+    );
+    return Promise.resolve(useSaved ? 'restore' : 'push');
+  }
   return new Promise((resolve) => {
     Alert.alert(
       'Use your saved plan?',
@@ -366,68 +378,6 @@ function normalizeMerchantKey(item: string) {
     .trim();
 }
 
-const categoryRules: {
-  pattern: RegExp;
-  category: string;
-  subcategory: string | null;
-}[] = [
-  {
-    pattern: /\b(payroll|salary|direct deposit|ach credit|deposit)\b/i,
-    category: 'Income',
-    subcategory: null,
-  },
-  {
-    pattern: /\b(aldi|kroger|meijer|walmart|costco|sam'?s club|grocery)\b/i,
-    category: 'Food',
-    subcategory: 'Groceries',
-  },
-  {
-    pattern: /\b(wendy|mcdonald|pizza|restaurant|pancake|texas roadhouse|china wok|tst\*)\b/i,
-    category: 'Food',
-    subcategory: 'Dining Out',
-  },
-  {
-    pattern: /\b(vending|365 market|coffee|snack)\b/i,
-    category: 'Food',
-    subcategory: 'Snacks',
-  },
-  {
-    pattern: /\b(shell|speedway|bp|caseys|family express|gas|fuel)\b/i,
-    category: 'Essentials',
-    subcategory: 'Transportation: Gas',
-  },
-  {
-    pattern: /\b(progressive|auto insurance|insurance)\b/i,
-    category: 'Essentials',
-    subcategory: 'Auto Insurance',
-  },
-  {
-    pattern: /\b(discover|student loan|loan payment|e-payment)\b/i,
-    category: 'Debt',
-    subcategory: 'Personal Loans',
-  },
-  {
-    pattern: /\b(roku|netflix|hulu|spotify|apple\.com\/bill|apple com bill|fandango)\b/i,
-    category: 'Subscriptions & Fun',
-    subcategory: 'Streaming',
-  },
-  {
-    pattern: /\b(openai|chatgpt|vercel|squarespace|domain|cloud storage|icloud|google storage)\b/i,
-    category: 'Subscriptions & Fun',
-    subcategory: 'Software',
-  },
-  {
-    pattern: /\b(amazon|target|household)\b/i,
-    category: 'Daily Living',
-    subcategory: 'Household Consumables',
-  },
-  {
-    pattern: /\b(zelle|sofi|acct xfer|online transfer|quickpay|apple cash|cash app|venmo|paypal|savings|investment)\b/i,
-    category: 'Transfers',
-    subcategory: 'Transfers',
-  },
-];
-
 /**
  * What the user filed this merchant under before. Only human decisions count: imported,
  * manual, or bank rows the user categorized. Auto-categorized bank rows are skipped so a
@@ -439,6 +389,7 @@ function choiceForMerchant(transactions: StoredTransaction[], merchant: string) 
   const counts = new Map<string, { category: string; subcategory: string | null; count: number }>();
   for (const transaction of transactions) {
     if (transaction.type !== 'expense' || transaction.source === 'sample') continue;
+    if (transaction.needsReview) continue;
     if (!transaction.category || transaction.category === 'Uncategorized') continue;
     if (transaction.source === 'bank' && transaction.categorySource !== 'user') continue;
     if (normalizeMerchantKey(transaction.item) !== key) continue;
@@ -453,10 +404,6 @@ function choiceForMerchant(transactions: StoredTransaction[], merchant: string) 
   }
   const best = Array.from(counts.values()).sort((a, b) => b.count - a.count)[0];
   return best ? { category: best.category, subcategory: best.subcategory } : null;
-}
-
-function guessFromRules(item: string) {
-  return categoryRules.find((rule) => rule.pattern.test(item)) ?? null;
 }
 
 type FinanceStore = {
@@ -479,10 +426,17 @@ type FinanceStore = {
   setCancelFlags: (updater: Updater<Record<string, boolean>>) => void;
   setTransactionEdits: (updater: Updater<Record<string, FeedTransactionPatch>>) => void;
   markReviewResolved: (id: string) => void;
-  /** Best guess for an imported/manual item based on spending history. */
-  guessCategory: (item: string) => { category: string; subcategory: string | null } | null;
+  /**
+   * Best category for an imported row. `confirmed` is true only when it comes from a
+   * category the user already chose for this merchant. Keyword guesses are not confirmed.
+   */
+  guessCategory: (
+    item: string
+  ) => { category: string; subcategory: string | null; confirmed: boolean } | null;
   /** Connected banks: sync state, and a manual "Sync now". */
   bankSync: BankSyncState;
+  /** Balances from the last successful bank read. Empty until a bank is linked. */
+  bankAccounts: BankAccount[];
   refreshBank: (options?: { sync?: boolean; fillEmptyLines?: boolean }) => Promise<void>;
   /** Saves to the account, signs out, and clears this user's data from the phone. */
   signOutAndClear: (options?: { skipSave?: boolean }) => Promise<void>;
@@ -509,6 +463,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     lastSyncedAt: null,
     message: null,
   });
+  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   // The bank merge runs async, so it reads the latest plan from a ref, not a stale closure.
   const planLinesRef = useRef<PlanLine[]>([]);
   planLinesRef.current = planLines;
@@ -522,6 +477,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     try {
       const user = await authService.getCurrentUser().catch(() => null);
       if (!user) {
+        setBankAccounts([]);
         setBankSync((previous) => ({ ...previous, status: 'signed-out', message: null }));
         return;
       }
@@ -535,7 +491,11 @@ export function FinanceProvider({ children }: PropsWithChildren) {
           syncNote = error instanceof Error ? error.message : 'Could not reach your bank just now.';
         }
       }
-      const rows = await bankSyncService.listBankFeed();
+      const [rows, accounts] = await Promise.all([
+        bankSyncService.listBankFeed(),
+        bankSyncService.listAccounts().catch(() => [] as BankAccount[]),
+      ]);
+      setBankAccounts(accounts);
       const previous = transactionsRef.current;
       const merchantChoice = (merchant: string) => choiceForMerchant(previous, merchant);
       const bankRows = buildBankTransactions(rows, previous, planLinesRef.current, merchantChoice);
@@ -694,7 +654,12 @@ export function FinanceProvider({ children }: PropsWithChildren) {
           choice = 'restore';
         } else if (owner === userId) {
           // This phone has saved for this user before: the newer copy wins.
-          choice = !localSavedAt || remote.updatedAt > localSavedAt ? 'restore' : 'push';
+          const remoteIsNewer = !localSavedAt || remote.updatedAt > localSavedAt;
+          choice = remoteIsNewer ? 'restore' : 'push';
+          // On the web, replacing the account's plan is a confirm, not a silent overwrite.
+          if (choice === 'push' && Platform.OS === 'web') {
+            choice = await askRestoreOrKeep(remote.updatedAt);
+          }
         } else {
           choice = await askRestoreOrKeep(remote.updatedAt);
         }
@@ -945,6 +910,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
         setResolvedReviewIdsState([]);
       },
       bankSync,
+      bankAccounts,
       signOutAndClear,
       clearLocal,
       refreshBank,
@@ -954,7 +920,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
         if (!normalized) return null;
         const counts = new Map<string, { category: string; subcategory: string | null; count: number }>();
         for (const transaction of transactions) {
-          if (transaction.type !== 'expense') continue;
+          if (transaction.type !== 'expense' || transaction.needsReview) continue;
           const transactionKey = normalizeMerchantKey(transaction.item);
           if (
             transaction.item.trim().toLowerCase() !== normalized &&
@@ -975,10 +941,10 @@ export function FinanceProvider({ children }: PropsWithChildren) {
           counts.set(key, entry);
         }
         const best = Array.from(counts.values()).sort((a, b) => b.count - a.count)[0];
-        if (best) return { category: best.category, subcategory: best.subcategory };
+        if (best) return { category: best.category, subcategory: best.subcategory, confirmed: true };
 
         const rule = guessFromRules(item);
-        return rule ? { category: rule.category, subcategory: rule.subcategory } : null;
+        return rule ? { category: rule.category, subcategory: rule.subcategory, confirmed: false } : null;
       },
     };
   }, [
@@ -992,6 +958,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     transactionEdits,
     resolvedReviewIds,
     bankSync,
+    bankAccounts,
     refreshBank,
     signOutAndClear,
     clearLocal,

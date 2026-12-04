@@ -21,12 +21,13 @@ Deno.serve(async (req) => {
   if (options) return options;
 
   try {
-    const { client, user } = await getAuthenticatedClient(req);
+    const { user } = await getAuthenticatedClient(req);
+    const admin = getServiceRoleClient();
 
     // Revoke every Plaid Item before anything is deleted. If a revoke fails, stop: the
     // cascade would drop the only copy of the token, and the bank connection would stay
     // live at Plaid with no way to end it. The user can try again in a moment.
-    const { data: items, error: itemsError } = await client
+    const { data: items, error: itemsError } = await admin
       .from('plaid_items')
       .select('plaid_item_id, access_token_ciphertext, institution_name')
       .eq('user_id', user.id);
@@ -44,7 +45,7 @@ Deno.serve(async (req) => {
     }
 
     // Delete the auth user; cascades through public.profiles to all owned data.
-    const admin = getServiceRoleClient();
+    // Every Plaid item above was revoked first, so the cascade does not drop a live token.
     const { error } = await admin.auth.admin.deleteUser(user.id);
     if (error) {
       throw error;

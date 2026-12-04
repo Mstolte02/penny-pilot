@@ -32,6 +32,7 @@ import { emptyStates } from '@/constants/penny-voice';
 import type { Category, Subcategory, Transaction } from '@/domain/finance';
 import { formatMoney, monthKey, todayLocal, uniqueMonths } from '@/domain/mobile-finance';
 import { useTheme } from '@/hooks/use-theme';
+import { env } from '@/config/env';
 import { categorizationService, financeDataService } from '@/services';
 import type { CategorizationSuggestion } from '@/services/contracts';
 import type { ImportPreview } from '@/services/csv-import';
@@ -252,8 +253,10 @@ function fuzzyReviewScore(base: StoredTransaction, candidate: StoredTransaction)
 }
 
 function isLocalReviewNeeded(transaction: StoredTransaction) {
+  if (transaction.source === 'sample') return false;
+  // Keyword guesses stay here until the user confirms the merchant.
+  if (transaction.needsReview) return true;
   return (
-    transaction.source !== 'sample' &&
     transaction.type === 'expense' &&
     (!transaction.category || transaction.category === 'Uncategorized')
   );
@@ -360,6 +363,18 @@ export default function TransactionsScreen() {
     else setLoading(true);
     setError(null);
 
+    // The sample review cards (and their "AI" guesses) exist only for the local
+    // demo service. Production builds run on Supabase; this screen does not ask
+    // the demo queue for anything, including when a developer is still on mock data.
+    if (env.dataSource !== 'supabase') {
+      setCategories([]);
+      setReviewItems([]);
+      setSuggestions({});
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+
     try {
       const [loadedCategories, loadedTransactions] = await Promise.all([
         financeDataService.listCategories(),
@@ -435,6 +450,7 @@ export default function TransactionsScreen() {
         subcategory: isTransfer ? 'Transfers' : null,
         type: isTransfer ? 'transfer' : isExpense ? 'expense' : 'income',
         source: 'manual',
+        needsReview: false,
       };
       if (editor.id) {
         updateTransaction(editor.id, next);
@@ -561,6 +577,7 @@ export default function TransactionsScreen() {
     updateTransaction(transaction.id, {
       category,
       subcategory,
+      needsReview: false,
       type: category === 'Transfers' ? 'transfer' : transaction.type,
     });
 
@@ -579,6 +596,7 @@ export default function TransactionsScreen() {
       updateTransaction(id, {
         category: reviewed.category,
         subcategory: reviewed.subcategory,
+        needsReview: false,
         type: reviewed.category === 'Transfers' ? 'transfer' : 'expense',
       });
     }

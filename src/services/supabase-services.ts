@@ -888,13 +888,15 @@ export const supabaseAppStateService: AppStateService = {
     if (!userId) {
       throw new Error('Sign in to save your plan to your account.');
     }
-    const updatedAt = new Date().toISOString();
-    const { error } = await client
+    // updated_at is stamped by a database trigger, so a device clock cannot win a conflict.
+    const { data, error } = await client
       .from('user_app_state')
-      .upsert({ user_id: userId, state, updated_at: updatedAt }, { onConflict: 'user_id' });
+      .upsert({ user_id: userId, state }, { onConflict: 'user_id' })
+      .select('updated_at')
+      .single();
     if (error) {
       throw error;
     }
-    return updatedAt;
+    return data.updated_at as string;
   },
 };

@@ -79,7 +79,27 @@ const AMOUNT_HEADERS = /^(amount|transaction amount|net|value)$/i;
 const DEBIT_HEADERS = /^(debit|money out|withdrawal|withdrawals|outflow|spent)$/i;
 const CREDIT_HEADERS = /^(credit|money in|deposit|deposits|inflow|received)$/i;
 const DIRECTION_HEADERS = /^(details|type|transaction type|debit\/credit|credit\/debit)$/i;
-const DIRECTION_VALUES = /^(debit|credit|debit_card|ach_debit|ach_credit|misc_debit|quickpay_debit|acct_xfer|atm|check)$/i;
+const DIRECTION_VALUES =
+  /^(debit|credit|sale|purchase|payment|return|refund|fee|adjustment|charge|withdrawal|debit_card|ach_debit|ach_credit|misc_debit|quickpay_debit|acct_xfer|atm|check)$/i;
+
+/** Money leaving the account, from a Type/Details column (Chase "Sale", bank "Debit"). */
+const OUTFLOW_DIRECTION = /^(debit|sale|purchase|fee|withdrawal|charge|pos|atm|check|misc_debit|quickpay_debit|ach_debit)/i;
+/** Money entering the account (Chase "Payment", bank "Credit", a refund). */
+const INFLOW_DIRECTION = /^(credit|payment|return|refund|deposit|ach_credit)/i;
+
+export type AmountConvention = 'negative-outflow' | 'positive-outflow';
+
+export type ImportCategoryGuess = {
+  category: string;
+  subcategory: string | null;
+  /** True only when the user already confirmed this merchant. Keyword guesses are false. */
+  confirmed?: boolean;
+};
+
+const INFLOW_DESCRIPTION =
+  /\b(payroll|salary|direct deposit|ach credit|refund|return|payment received|payment thank|automatic payment|autopay|interest paid)\b/i;
+const OUTFLOW_DESCRIPTION = /\b(purchase|sale|pos debit|pos purchase|debit card|withdrawal|checkcard)\b/i;
+const CARD_PAYMENT_DESCRIPTION = /\b(payment|autopay)\b/i;
 
 function cellText(cell: ImportCell): string {
   if (cell instanceof Date) return cell.toISOString().slice(0, 10);
@@ -120,10 +140,12 @@ function bestColumn(
   sampleRows: ImportCell[][],
   headerPattern: RegExp,
   samplePredicate: (value: string) => boolean,
-  minScore = 4
+  minScore = 4,
+  requireHeader = false
 ) {
   let best = { index: -1, score: 0 };
   for (let index = 0; index < header.length; index += 1) {
+    if (requireHeader && !headerPattern.test(cellText(header[index]))) continue;
     const score = columnScore(header, sampleRows, index, headerPattern, samplePredicate);
     if (score > best.score) best = { index, score };
   }
@@ -158,7 +180,9 @@ function bestDescriptionColumn(header: string[], sampleRows: ImportCell[][]) {
 function mapColumns(header: string[], sampleRows: ImportCell[][]): ColumnMap | null {
   const date = bestColumn(header, sampleRows, DATE_HEADERS, looksLikeDate);
   const description = bestDescriptionColumn(header, sampleRows);
-  const amount = bestColumn(header, sampleRows, AMOUNT_HEADERS, looksLikeMoney);
+  // An amount column needs an amount header. Otherwise a Debit column full of
+  // numbers wins on sample shape and the debit/credit pair is ignored.
+  const amount = bestColumn(header, sampleRows, AMOUNT_HEADERS, looksLikeMoney, 4, true);
   const debit = bestColumn(header, sampleRows, DEBIT_HEADERS, looksLikeMoney);
   const credit = bestColumn(header, sampleRows, CREDIT_HEADERS, looksLikeMoney);
   const direction = bestColumn(header, sampleRows, DIRECTION_HEADERS, (value) => DIRECTION_VALUES.test(value), 5);
@@ -207,6 +231,56 @@ function normalizeDate(raw: ImportCell): string | null {
   }
 
   return null;
+}
+
+/**
+ * Single-amount files do not agree on sign. Checking exports usually use negatives
+ * for purchases. Card exports (Chase, Amex) use positives for purchases and negatives
+ * for payments. Debit/credit columns are already unambiguous and skip this.
+ */
+export function inferAmountConvention(
+  samples: { signed: number; description: string; direction: string }[]
+): AmountConvention {
+  let positiveOut = 0;
+  let negativeOut = 0;
+
+  for (const sample of samples) {
+    if (!sample.signed) continue;
+    if (OUTFLOW_DIRECTION.test(sample.direction)) {
+      if (sample.signed > 0) positiveOut += 2;
+      else negativeOut += 2;
+    } else if (INFLOW_DIRECTION.test(sample.direction)) {
+      if (sample.signed < 0) positiveOut += 2;
+      else negativeOut += 2;
+    }
+    if (INFLOW_DESCRIPTION.test(sample.description)) {
+      if (sample.signed < 0) positiveOut += 2;
+      else negativeOut += 2;
+    } else if (OUTFLOW_DESCRIPTION.test(sample.description)) {
+      if (sample.signed > 0) positiveOut += 1;
+      else negativeOut += 1;
+    }
+  }
+
+  if (positiveOut > negativeOut) return 'positive-outflow';
+  if (negativeOut > positiveOut) return 'negative-outflow';
+
+  // No labels. A card file is mostly positive charges plus at least one negative payment.
+  const positives = samples.filter((sample) => sample.signed > 0).length;
+  const negatives = samples.filter((sample) => sample.signed < 0).length;
+  const cardCredits = samples.filter(
+    (sample) => sample.signed < 0 && CARD_PAYMENT_DESCRIPTION.test(sample.description)
+  ).length;
+  if (cardCredits > 0 && positives > negatives) return 'positive-outflow';
+
+  return 'negative-outflow';
+}
+
+function applyAmountSign(signed: number, direction: string, convention: AmountConvention): number {
+  if (OUTFLOW_DIRECTION.test(direction)) return -Math.abs(signed);
+  if (INFLOW_DIRECTION.test(direction)) return Math.abs(signed);
+  if (convention === 'positive-outflow') return -signed;
+  return signed;
 }
 
 function parseMoney(raw: ImportCell): number | null {
@@ -272,7 +346,7 @@ function rowId(date: string, item: string, amount: number, occurrence: number) {
 export function buildImportPreviewFromRows(
   rawRows: ImportCell[][],
   existing: StoredTransaction[],
-  guessCategory: (item: string) => { category: string; subcategory: string | null } | null
+  guessCategory: (item: string) => ImportCategoryGuess | null
 ): ImportPreview | { error: string } {
   const headerIndex = findHeaderRow(rawRows);
   const rows = headerIndex === -1 ? rawRows : rawRows.slice(headerIndex);
@@ -298,6 +372,13 @@ export function buildImportPreviewFromRows(
   let uncategorized = 0;
   let skippedRows = 0;
 
+  const readable: {
+    date: string;
+    item: string;
+    rawSigned: number;
+    direction: string;
+  }[] = [];
+
   for (const row of rows.slice(1)) {
     const date = normalizeDate(row[columns.date]);
     const item = normalizeMerchantName(cellText(row[columns.description]));
@@ -306,32 +387,57 @@ export function buildImportPreviewFromRows(
       continue;
     }
 
-    // Single amount column: negative = money out (the most common convention,
-    // parentheses treated as negative). Debit/credit pairs are unambiguous.
-    let signedAmount: number | null = null;
+    // Debit/credit pairs are unambiguous. A single amount column is signed below,
+    // after the file's convention is known. Parentheses count as negative.
+    let rawSigned: number | null = null;
     if (columns.amount !== undefined) {
-      signedAmount = parseMoney(row[columns.amount]);
-      const direction = columns.direction !== undefined ? cellText(row[columns.direction]) : '';
-      if (signedAmount !== null && signedAmount > 0 && /^debit/i.test(direction)) {
-        signedAmount = -signedAmount;
-      } else if (signedAmount !== null && signedAmount < 0 && /^credit/i.test(direction)) {
-        signedAmount = Math.abs(signedAmount);
-      }
+      rawSigned = parseMoney(row[columns.amount]);
     } else {
       const debit = columns.debit !== undefined ? parseMoney(row[columns.debit]) : null;
       const credit = columns.credit !== undefined ? parseMoney(row[columns.credit]) : null;
-      if (debit !== null && debit !== 0) signedAmount = -Math.abs(debit);
-      else if (credit !== null && credit !== 0) signedAmount = Math.abs(credit);
+      if (debit !== null && debit !== 0) rawSigned = -Math.abs(debit);
+      else if (credit !== null && credit !== 0) rawSigned = Math.abs(credit);
     }
-    if (signedAmount === null || signedAmount === 0) {
+    if (rawSigned === null || rawSigned === 0) {
       skippedRows += 1;
       continue;
     }
 
-    const occurrenceKey = `${date}|${item.toLowerCase()}|${signedAmount.toFixed(2)}`;
+    readable.push({
+      date,
+      item,
+      rawSigned,
+      direction: columns.direction !== undefined ? cellText(row[columns.direction]) : '',
+    });
+  }
+
+  const convention =
+    columns.amount === undefined
+      ? 'negative-outflow'
+      : inferAmountConvention(
+          readable.map((row) => ({
+            signed: row.rawSigned,
+            description: row.item,
+            direction: row.direction,
+          }))
+        );
+  if (convention === 'positive-outflow') {
+    warnings.push(
+      'This file uses positive amounts for purchases (the way card exports from Chase and Amex do). Penny treated those as spending.'
+    );
+  }
+
+  for (const row of readable) {
+    const signedAmount = applyAmountSign(row.rawSigned, row.direction, convention);
+    if (signedAmount === 0) {
+      skippedRows += 1;
+      continue;
+    }
+
+    const occurrenceKey = `${row.date}|${row.item.toLowerCase()}|${signedAmount.toFixed(2)}`;
     const occurrence = occurrences.get(occurrenceKey) ?? 0;
     occurrences.set(occurrenceKey, occurrence + 1);
-    const id = rowId(date, item, signedAmount, occurrence);
+    const id = rowId(row.date, row.item, signedAmount, occurrence);
 
     if (existingIds.has(id)) {
       duplicates += 1;
@@ -339,21 +445,29 @@ export function buildImportPreviewFromRows(
     }
 
     const isExpense = signedAmount < 0;
-    const guess = guessCategory(item);
-    const isTransfer = guess?.category === 'Transfers' || guess?.subcategory === 'Transfers';
-    if (isExpense && !guess) uncategorized += 1;
+    const guess = guessCategory(row.item);
+    const cardPayment =
+      signedAmount > 0 &&
+      CARD_PAYMENT_DESCRIPTION.test(row.item) &&
+      (convention === 'positive-outflow' || INFLOW_DIRECTION.test(row.direction));
+    const isTransfer =
+      cardPayment || guess?.category === 'Transfers' || guess?.subcategory === 'Transfers';
+    const unconfirmedGuess = Boolean(guess && guess.confirmed !== true);
+    if (isExpense && !guess && !isTransfer) uncategorized += 1;
 
     transactions.push({
       id,
-      date,
-      item,
-      moneyIn: isExpense ? 0 : signedAmount,
-      moneyOut: isExpense ? Math.abs(signedAmount) : 0,
-      amount: signedAmount,
+      date: row.date,
+      item: row.item,
+      moneyIn: isExpense || isTransfer ? 0 : signedAmount,
+      moneyOut: isExpense || isTransfer ? Math.abs(signedAmount) : 0,
+      amount: isExpense || isTransfer ? -Math.abs(signedAmount) : signedAmount,
       category: isTransfer ? 'Transfers' : isExpense ? (guess?.category ?? 'Uncategorized') : 'Income',
       subcategory: isTransfer ? 'Transfers' : isExpense ? (guess?.subcategory ?? null) : null,
       type: isTransfer ? 'transfer' : isExpense ? 'expense' : 'income',
       source: 'import',
+      // A keyword guess is shown, then held for review until this merchant is confirmed.
+      needsReview: unconfirmedGuess || (isExpense && !guess),
     });
   }
 
@@ -376,7 +490,7 @@ export function buildImportPreviewFromRows(
 export function buildImportPreview(
   csvText: string,
   existing: StoredTransaction[],
-  guessCategory: (item: string) => { category: string; subcategory: string | null } | null
+  guessCategory: (item: string) => ImportCategoryGuess | null
 ): ImportPreview | { error: string } {
   return buildImportPreviewFromRows(parseCsv(csvText), existing, guessCategory);
 }

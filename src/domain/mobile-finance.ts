@@ -99,8 +99,22 @@ export function formatMoney(value: number, maximumFractionDigits = 0) {
   return value.toLocaleString('en-US', {
     style: 'currency',
     currency: 'USD',
+    minimumFractionDigits: maximumFractionDigits,
     maximumFractionDigits,
   });
+}
+
+/** Credit cards and loans reduce net worth. Other accounts add their balance. */
+export function netWorthFromAccounts(
+  accounts: { kind: string; currentBalance: number | null; hidden?: boolean }[]
+): number | null {
+  const visible = accounts.filter((account) => !account.hidden && account.currentBalance != null);
+  if (visible.length === 0) return null;
+  return visible.reduce((sum, account) => {
+    const balance = account.currentBalance ?? 0;
+    if (account.kind === 'credit' || account.kind === 'loan') return sum - Math.abs(balance);
+    return sum + balance;
+  }, 0);
 }
 
 /** Today as YYYY-MM-DD on the phone's own clock. toISOString() is UTC, so a US evening was "tomorrow". */
@@ -142,7 +156,7 @@ export function safeToSpendToday(
   transactions: MobileTransaction[],
   now: Date = new Date()
 ): SafeToSpend {
-  const budget = summarizeBudget(plan, transactions);
+  const budget = summarizeBudget(plan, transactions, now);
   const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 
   // Flexible = variable budget lines only. Measure actual flexible spend directly from the
@@ -328,9 +342,10 @@ function lineMatchesTransaction(
 function budgetLineMonthlyActuals(
   line: BudgetPlanLine,
   transactions: MobileTransaction[],
-  sectionTitle: string
+  sectionTitle: string,
+  now: Date
 ) {
-  const months = forecastMonths(transactions);
+  const months = forecastMonths(transactions, now);
   const byMonth: Record<string, number> = {};
 
   for (const transaction of transactions) {
@@ -346,14 +361,15 @@ function budgetLineMonthlyActuals(
 function budgetLineAmount(
   line: BudgetPlanLine,
   transactions: MobileTransaction[],
-  sectionTitle: string
+  sectionTitle: string,
+  now: Date
 ) {
   if (line.type === 'fixed') {
     return line.monthly ?? 0;
   }
 
   const forecast = line.forecast ?? { method: 'avg6', alpha: EWMA_ALPHA };
-  const values = budgetLineMonthlyActuals(line, transactions, sectionTitle);
+  const values = budgetLineMonthlyActuals(line, transactions, sectionTitle, now);
 
   if (forecast.method === 'ewma') {
     return ewmaForecast(values, forecast.alpha ?? EWMA_ALPHA);
@@ -378,12 +394,16 @@ export function forecastMethodLabel(line: BudgetPlanLine) {
   return names[method] ?? 'Medium term';
 }
 
-export function summarizeBudget(plan: BudgetPlan, transactions: MobileTransaction[]): BudgetSummary {
+export function summarizeBudget(
+  plan: BudgetPlan,
+  transactions: MobileTransaction[],
+  now: Date = new Date()
+): BudgetSummary {
   const sections = plan.sections.map((section) => {
     const lines = section.lines.map((line) => ({
       name: line.name,
       type: line.type,
-      amount: budgetLineAmount(line, transactions, section.title),
+      amount: budgetLineAmount(line, transactions, section.title, now),
       method: forecastMethodLabel(line),
     }));
     const fixedTotal = lines

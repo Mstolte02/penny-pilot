@@ -33,6 +33,7 @@ import {
   monthKey,
   monthlyIncome,
   monthlySpend,
+  netWorthFromAccounts,
   todayLocal,
   uniqueMonths,
 } from '@/domain/mobile-finance';
@@ -90,7 +91,7 @@ type DrillCategory = { name: string; value: number; share: number; color: string
 
 export default function LogbookScreen() {
   const theme = useTheme();
-  const { transactions, planLines, goals } = useFinance();
+  const { transactions, planLines, goals, bankAccounts } = useFinance();
   const [active, setActive] = useState('report');
   const [weekly, setWeekly] = useState(100);
   const [openCategory, setOpenCategory] = useState<string | null>(null);
@@ -243,13 +244,17 @@ export default function LogbookScreen() {
     ? (report.categories.find((category) => category.name === openCategory) ?? null)
     : null;
 
+  const syncedNetWorth = useMemo(() => netWorthFromAccounts(bankAccounts), [bankAccounts]);
+
   const netWorth = useMemo(() => {
-    // Anchor the trendline to what the user says they have saved today (their goals'
-    // current balances), then walk monthly net backward. No goals: savings since day one.
+    // Linked accounts win: checking and savings minus cards and loans, then walk
+    // monthly net backward so the chart ends on that balance. With no bank link,
+    // fall back to what the goals say is saved, or savings since day one.
     const months = base.months;
-    const saved = goals.reduce((sum, goal) => sum + (goal.current || 0), 0);
+    const saved = syncedNetWorth ?? goals.reduce((sum, goal) => sum + (goal.current || 0), 0);
     const balances = new Array<number>(months.length).fill(0);
-    if (saved > 0 && months.length > 0) {
+    const anchor = syncedNetWorth != null || saved > 0;
+    if (anchor && months.length > 0) {
       const last = months.length - 1;
       balances[last] = saved;
       for (let index = last - 1; index >= 0; index -= 1) {
@@ -266,13 +271,13 @@ export default function LogbookScreen() {
     const offset = months.length - window.length;
     const points = window.map((m, index) => ({
       label: shortMonth(m),
-      value: Math.round(balances[offset + index]),
+      value: Math.round(balances[offset + index] * 100) / 100,
     }));
-    const current = points[points.length - 1]?.value ?? 0;
+    const current = points[points.length - 1]?.value ?? syncedNetWorth ?? 0;
     const yearAgo = points[0]?.value ?? 0;
 
-    return { points, current, change: current - yearAgo };
-  }, [base, goals]);
+    return { points, current, change: current - yearAgo, synced: syncedNetWorth != null };
+  }, [base, goals, syncedNetWorth]);
 
   const education = useMemo(() => educationCurve(weekly), [weekly]);
   const educationFinal = education[education.length - 1]?.value ?? 0;
@@ -485,7 +490,7 @@ export default function LogbookScreen() {
                                     {transaction.item} · {dayOfMonthLabel(transaction.date)}
                                   </ThemedText>
                                   <ThemedText type="small" style={styles.txnAmount}>
-                                    {formatMoney(transaction.amount)}
+                                    {formatMoney(transaction.amount, 2)}
                                   </ThemedText>
                                 </View>
                               ))
@@ -520,10 +525,10 @@ export default function LogbookScreen() {
           contentContainerStyle={styles.body}
           showsVerticalScrollIndicator={false}>
           <View style={styles.kpiRow}>
-            <Stat label="Balance now" value={formatMoney(netWorth.current)} style={styles.kpiTile} />
+            <Stat label="Balance now" value={formatMoney(netWorth.current, 2)} style={styles.kpiTile} />
             <Stat
               label="12-mo change"
-              value={`${netWorth.change >= 0 ? '+' : '−'}${formatMoney(Math.abs(netWorth.change))}`}
+              value={`${netWorth.change >= 0 ? '+' : '−'}${formatMoney(Math.abs(netWorth.change), 2)}`}
               trend={netWorth.change >= 0 ? 'up' : 'down'}
               style={styles.kpiTile}
             />
@@ -533,8 +538,26 @@ export default function LogbookScreen() {
             <Card style={styles.chartCard}>
               <ThemedText type="smallBold">Net worth · last 12 months</ThemedText>
               <ThemedText type="small" themeColor="textSecondary">
-                Starts from what your goals say you have saved, and moves by each month&apos;s net.
+                {netWorth.synced
+                  ? 'Checking and savings, minus credit cards and loans, from your linked accounts.'
+                  : 'Starts from what your goals say you have saved, and moves by each month’s net.'}
               </ThemedText>
+              {bankAccounts.length > 0 ? (
+                <View style={styles.accountList}>
+                  {bankAccounts.map((account) => (
+                    <View key={account.id} style={styles.accountRow}>
+                      <ThemedText type="small" numberOfLines={1} style={styles.accountName}>
+                        {account.name}
+                        {account.mask ? ` · ${account.mask}` : ''}
+                      </ThemedText>
+                      <ThemedText type="small">
+                        {account.kind === 'credit' || account.kind === 'loan' ? '−' : ''}
+                        {formatMoney(Math.abs(account.currentBalance ?? 0), 2)}
+                      </ThemedText>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
               <ExpandableChart
                 title="Net worth"
                 subtitle="Savings balance, month by month"
@@ -553,8 +576,8 @@ export default function LogbookScreen() {
                         const change = point.value - previous;
                         return [
                           point.label,
-                          formatMoney(point.value),
-                          `${change >= 0 ? '+' : '−'}${formatMoney(Math.abs(change))}`,
+                          formatMoney(point.value, 2),
+                          `${change >= 0 ? '+' : '−'}${formatMoney(Math.abs(change), 2)}`,
                         ];
                       })}
                     />
@@ -643,6 +666,18 @@ const styles = StyleSheet.create({
     gap: Spacing.two,
   },
   kpiTile: {
+    flex: 1,
+  },
+  accountList: {
+    gap: Spacing.one,
+  },
+  accountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+  },
+  accountName: {
     flex: 1,
   },
   categorySection: {

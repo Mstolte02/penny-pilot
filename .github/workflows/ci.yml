@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npx tsc --noEmit
+      - run: npm run lint
+      # Expo and React Native pull in toolchain advisories (cross-spawn, shell-quote,
+      # and others) that do not run in the bank-data path. Keep the report visible
+      # without failing the build on those transitive issues.
+      - name: npm audit (non-blocking, production tree)
+        continue-on-error: true
+        run: npm audit --omit=dev

@@ -1,0 +1,16 @@
+{
+  "buildCommand": "node scripts/check-build-env.js && npx expo export --platform web",
+  "outputDirectory": "dist",
+  "framework": null,
+  "headers": [
+    {
+      "source": "/.well-known/apple-app-site-association",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/json"
+        }
+      ]
+    }
+  ]
+}

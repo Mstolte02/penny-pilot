@@ -32,6 +32,7 @@ import { emptyStates } from '@/constants/penny-voice';
 import type { Category, Subcategory, Transaction } from '@/domain/finance';
 import { formatMoney, monthKey, todayLocal, uniqueMonths } from '@/domain/mobile-finance';
 import { useTheme } from '@/hooks/use-theme';
+import { env } from '@/config/env';
 import { categorizationService, financeDataService } from '@/services';
 import type { CategorizationSuggestion } from '@/services/contracts';
 import type { ImportPreview } from '@/services/csv-import';
@@ -361,6 +362,18 @@ export default function TransactionsScreen() {
     if (mode === 'refresh') setRefreshing(true);
     else setLoading(true);
     setError(null);
+
+    // The sample review cards (and their "AI" guesses) exist only for the local
+    // demo service. Production builds run on Supabase; this screen does not ask
+    // the demo queue for anything, including when a developer is still on mock data.
+    if (env.dataSource !== 'supabase') {
+      setCategories([]);
+      setReviewItems([]);
+      setSuggestions({});
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
 
     try {
       const [loadedCategories, loadedTransactions] = await Promise.all([

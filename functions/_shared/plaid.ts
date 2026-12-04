@@ -1,0 +1,137 @@
+import { webcrypto } from 'node:crypto';
+
+const plaidBaseUrls = {
+  sandbox: 'https://sandbox.plaid.com',
+  production: 'https://production.plaid.com',
+} as const;
+
+type PlaidEnv = keyof typeof plaidBaseUrls;
+
+/**
+ * Cursor for an extra link whose token we kept because /item/remove failed.
+ * Sync tries to revoke these and never imports their transactions.
+ */
+export const PENDING_REMOVAL_CURSOR = 'pending-removal';
+
+/** Stop paging before the Starter plan's 10 second function limit kills the request. */
+export const PAGE_TIME_BUDGET_MS = 7000;
+
+export function shouldYield(startedAt: number, hasMore: boolean, now = Date.now()) {
+  return hasMore && now - startedAt >= PAGE_TIME_BUDGET_MS;
+}
+
+function getPlaidEnv(): PlaidEnv {
+  const value = (process.env.PLAID_ENV ?? 'sandbox').trim().toLowerCase();
+  if (value === 'production' || value === 'sandbox') return value;
+  throw new Error(`PLAID_ENV must be "sandbox" or "production", not "${value}".`);
+}
+
+export class PlaidError extends Error {
+  constructor(
+    message: string,
+    readonly code: string | null,
+    readonly type: string | null
+  ) {
+    super(message);
+  }
+}
+
+export const RELOGIN_ERROR_CODES = new Set([
+  'ITEM_LOGIN_REQUIRED',
+  'PENDING_EXPIRATION',
+  'PENDING_DISCONNECT',
+  'ACCESS_NOT_GRANTED',
+  'NO_ACCOUNTS',
+  'INVALID_UPDATED_USERNAME',
+]);
+
+export const ITEM_GONE_ERROR_CODES = new Set(['ITEM_NOT_FOUND', 'INVALID_ACCESS_TOKEN']);
+
+function getPlaidCredentials() {
+  const clientId = process.env.PLAID_CLIENT_ID;
+  const secret = process.env.PLAID_SECRET;
+  if (!clientId || !secret) throw new Error('Plaid secrets are not configured.');
+  return { client_id: clientId, secret };
+}
+
+export async function plaidFetch<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  const env = getPlaidEnv();
+  const response = await fetch(`${plaidBaseUrls[env]}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...getPlaidCredentials(), ...body }),
+  });
+  const payload = (await response.json()) as {
+    display_message?: string;
+    error_message?: string;
+    error_code?: string;
+    error_type?: string;
+  };
+  if (!response.ok) {
+    throw new PlaidError(
+      payload.display_message ?? payload.error_message ?? 'Plaid request failed.',
+      payload.error_code ?? null,
+      payload.error_type ?? null
+    );
+  }
+  return payload as T;
+}
+
+async function getTokenKey() {
+  const rawKey = process.env.PLAID_TOKEN_ENCRYPTION_KEY;
+  if (!rawKey) throw new Error('PLAID_TOKEN_ENCRYPTION_KEY is not configured.');
+  return webcrypto.subtle.importKey('raw', Buffer.from(rawKey, 'base64'), 'AES-GCM', false, [
+    'encrypt',
+    'decrypt',
+  ]);
+}
+
+export async function encryptAccessToken(accessToken: string) {
+  const key = await getTokenKey();
+  const iv = webcrypto.getRandomValues(new Uint8Array(12));
+  const ciphertext = new Uint8Array(
+    await webcrypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(accessToken))
+  );
+  return `${Buffer.from(iv).toString('base64')}.${Buffer.from(ciphertext).toString('base64')}`;
+}
+
+export async function decryptAccessToken(value: string) {
+  const [ivBase64, ciphertextBase64] = value.split('.');
+  if (!ivBase64 || !ciphertextBase64) throw new Error('Stored Plaid token is not encrypted correctly.');
+  const key = await getTokenKey();
+  const plaintext = await webcrypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: Buffer.from(ivBase64, 'base64') },
+    key,
+    Buffer.from(ciphertextBase64, 'base64')
+  );
+  return new TextDecoder().decode(plaintext);
+}
+
+export async function removeAccessToken(accessToken: string) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await plaidFetch('/item/remove', { access_token: accessToken });
+      return;
+    } catch (error) {
+      if (error instanceof PlaidError && error.code && ITEM_GONE_ERROR_CODES.has(error.code)) return;
+      if (attempt >= 2) throw error;
+    }
+  }
+}
+
+export async function removePlaidItem(accessTokenCiphertext: string) {
+  await removeAccessToken(await decryptAccessToken(accessTokenCiphertext));
+}
+
+export function accountKind(type?: string, subtype?: string) {
+  if (type === 'depository' && subtype === 'savings') return 'savings';
+  if (type === 'depository') return 'checking';
+  if (type === 'credit') return 'credit';
+  if (type === 'loan') return 'loan';
+  if (type === 'investment') return 'investment';
+  return 'other';
+}
+
+export function normalizeMerchant(value: string) {
+  return value.trim().toLowerCase().replace(/\s+/g, ' ');
+}

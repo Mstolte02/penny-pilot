@@ -38,7 +38,7 @@ export function BankSyncCard() {
   const [removingId, setRemovingId] = useState<string | null>(null);
 
   const loadBanks = useCallback(() => {
-    if (env.dataSource !== 'supabase') return;
+    if (env.dataSource !== 'nhost') return;
     bankSyncService
       .listInstitutions()
       .then(setBanks)

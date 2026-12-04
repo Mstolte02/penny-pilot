@@ -472,7 +472,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
   const bankBusy = useRef(false);
 
   const refreshBank = useCallback(async (options: { sync?: boolean; fillEmptyLines?: boolean } = {}) => {
-    if (env.dataSource !== 'supabase' || bankBusy.current) return;
+    if (env.dataSource !== 'nhost' || bankBusy.current) return;
     bankBusy.current = true;
     try {
       const user = await authService.getCurrentUser().catch(() => null);
@@ -552,7 +552,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
 
   // Sync on launch and whenever the app comes back to the foreground, at most every 10 minutes.
   useEffect(() => {
-    if (!ready || env.dataSource !== 'supabase') return;
+    if (!ready || env.dataSource !== 'nhost') return;
     const maybeSync = async () => {
       const last = await AsyncStorage.getItem(BANK_LAST_SYNC_KEY).catch(() => null);
       const stale = !last || Date.now() - new Date(last).getTime() > AUTO_SYNC_EVERY_MS;
@@ -677,7 +677,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
   );
 
   useEffect(() => {
-    if (!ready || env.dataSource !== 'supabase') return;
+    if (!ready || env.dataSource !== 'nhost') return;
     let cancelled = false;
     const start = (userId: string | null) => {
       if (cancelled) return;

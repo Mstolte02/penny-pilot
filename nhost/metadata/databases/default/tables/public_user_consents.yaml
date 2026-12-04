@@ -1,0 +1,28 @@
+table:
+  name: user_consents
+  schema: public
+select_permissions:
+  - role: user
+    permission:
+      columns:
+        - id
+        - user_id
+        - consent_type
+        - version
+        - method
+        - app_version
+        - created_at
+      filter:
+        user_id:
+          _eq: X-Hasura-User-Id
+insert_permissions:
+  - role: user
+    permission:
+      check: {}
+      columns:
+        - consent_type
+        - method
+        - app_version
+      set:
+        user_id: X-Hasura-User-Id
+        version: "2026-07-19"

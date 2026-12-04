@@ -1,5 +1,7 @@
 # Auth Provider Setup
 
+Apple and Google sign-in go through Nhost Auth. Use `docs/nhost-setup.md` for the callback URLs (`https://<subdomain>.auth.<region>.nhost.run/v1/signin/provider/apple/callback` and the same path with `google`), the Nhost secrets, and the app redirect allow-list. The dashboard clicks below are unchanged; replace the old Supabase callback host with the Nhost auth host above.
+
 ## Current App Values
 
 - Supabase URL: `https://mvoanryyhhswrxhedbtl.supabase.co`

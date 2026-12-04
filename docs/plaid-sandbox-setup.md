@@ -1,6 +1,6 @@
 # Plaid Sandbox Setup
 
-Penny Pilot keeps Plaid secrets in Supabase Edge Functions. The mobile app only asks Supabase for a short-lived Link token.
+Penny Pilot keeps Plaid secrets in Nhost Functions. The app only asks Nhost for a short-lived Link token. Full project setup is `docs/nhost-setup.md`.
 
 ## 1. Plaid Dashboard
 
@@ -24,36 +24,30 @@ For iOS Universal Links, host these files on the same HTTPS domain:
 The local copies live in `public/.well-known/apple-app-site-association` and
 `public/plaid/oauth/index.html`.
 
-## 2. Supabase Secrets
+## 2. Nhost secrets
 
-Set these secrets in Supabase:
+Set these in the Nhost project under **Settings → Secrets** (not in the Expo app):
 
-```sh
-supabase secrets set PLAID_CLIENT_ID=your_client_id
-supabase secrets set PLAID_SECRET=your_sandbox_secret
-supabase secrets set PLAID_ENV=sandbox
-supabase secrets set PLAID_PRODUCTS=transactions
-supabase secrets set PLAID_COUNTRY_CODES=US
-supabase secrets set PLAID_REDIRECT_URI=https://penny-pilot.net/plaid/oauth
-supabase secrets set PLAID_ANDROID_PACKAGE_NAME=com.pennypilot.finance
-```
-
-Generate an encryption key for Plaid access tokens:
-
-```sh
-openssl rand -base64 32
-supabase secrets set PLAID_TOKEN_ENCRYPTION_KEY=the_generated_value
-```
+- `PLAID_CLIENT_ID`
+- `PLAID_SECRET` (the sandbox secret until production is approved)
+- `PLAID_ENV=sandbox`
+- `PLAID_PRODUCTS=transactions`
+- `PLAID_COUNTRY_CODES=US`
+- `PLAID_REDIRECT_URI=https://penny-pilot.net/plaid/oauth`
+- `PLAID_ANDROID_PACKAGE_NAME=com.pennypilot.finance`
+- `PLAID_TOKEN_ENCRYPTION_KEY` from `openssl rand -base64 32`
 
 ## 3. Deploy Functions
 
-Deploy the three functions:
+Connect the GitHub repository. A push deploys:
 
-```sh
-supabase functions deploy plaid-create-link-token
-supabase functions deploy plaid-exchange-public-token
-supabase functions deploy plaid-sync-transactions
-```
+- `plaid-create-link-token`
+- `plaid-exchange-public-token`
+- `plaid-sync-transactions`
+- `plaid-remove-item`
+- `delete-account`
+
+They live in `functions/` and run on Node.js. The Starter plan stops a function at 10 seconds, so sync saves the Plaid cursor after each page and the app calls again when the response says `partial: true`.
 
 ## 4. Native Build
 

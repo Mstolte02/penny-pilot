@@ -59,7 +59,7 @@ Only the service providers required to operate the app:
 
 | Provider | Role | What they process |
 |---|---|---|
-| [Supabase](https://supabase.com/privacy) | Database, authentication, and backend hosting | Everything listed under "if you sign in" above |
+| [Nhost](https://nhost.io/legal/privacy-policy) | Database, authentication, GraphQL API, and backend functions | Everything listed under "if you sign in" above |
 | [Plaid](https://plaid.com/legal/#end-user-privacy-policy) | Bank connections | Your bank credentials (directly with your bank) and the account/transaction data it provides to us |
 | Apple / Google | Sign-in | Your identity claims (email, name) when you choose them as your sign-in provider |
 

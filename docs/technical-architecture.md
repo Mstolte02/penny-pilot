@@ -7,9 +7,10 @@ Penny Pilot should keep product logic independent from providers.
 - `src/domain`: shared finance types and business vocabulary.
 - `src/services/contracts.ts`: interfaces the app screens should depend on.
 - `src/services/mock-finance-service.ts`: mock-backed implementation for prototype screens.
-- `src/services/supabase-services.ts`: Supabase-backed implementation and backend function calls.
+- `src/services/nhost-services.ts`: Nhost GraphQL, Auth, and Function calls.
 - `src/services/index.ts`: service registry selected by `EXPO_PUBLIC_DATA_SOURCE`.
-- `supabase/migrations`: database schema and Row Level Security policies.
+- `nhost/migrations`: Postgres schema.
+- `nhost/metadata`: Hasura permissions. The `user` role owns its rows. `plaid_items` ciphertext is not in that role's select columns, and the role cannot insert, update, or delete items.
 
 This lets the app keep moving with mock data while Supabase, Plaid, and AI services are wired in behind the same contracts.
 
@@ -18,24 +19,24 @@ This lets the app keep moving with mock data while Supabase, Plaid, and AI servi
 Use `.env.example` as the template.
 
 - `EXPO_PUBLIC_DATA_SOURCE=mock`: prototype services.
-- `EXPO_PUBLIC_DATA_SOURCE=supabase`: Supabase-backed services.
-- `EXPO_PUBLIC_SUPABASE_URL`: Supabase project URL.
-- `EXPO_PUBLIC_SUPABASE_ANON_KEY`: Supabase anon key.
+- `EXPO_PUBLIC_DATA_SOURCE=nhost`: Nhost-backed services.
+- `EXPO_PUBLIC_NHOST_SUBDOMAIN`: Nhost project subdomain.
+- `EXPO_PUBLIC_NHOST_REGION`: Nhost region, `us-east-1` for the Starter project.
 
-Only public client configuration belongs in Expo env vars. Plaid client secret, Plaid access tokens, AI provider keys, and subscription webhooks belong in backend functions.
+Only public client configuration belongs in Expo env vars. The Hasura admin secret, Plaid client secret, Plaid access tokens, and the token encryption key belong in Nhost secrets. Setup steps are in `docs/nhost-setup.md`.
 
 ## Core Backend Responsibilities
 
 ### Auth
 
-Supabase Auth should own user identity.
+Nhost Auth owns user identity. The app signs in with Apple or Google using PKCE and stores the session in the platform secure store on a phone.
 
 V1 providers:
 
 - Apple
 - Google
 
-Every finance table should be scoped by `user_id` and protected by Row Level Security.
+Every finance table is scoped to `X-Hasura-User-Id` by Hasura permissions. `plan_tier` is not in the profile update columns. Entitlements are select-only. Consent rows are insert-only, with `version` and `created_at` set on the server. `user_app_state.updated_at` is set by a database trigger.
 
 ### Plaid
 

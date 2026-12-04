@@ -22,14 +22,14 @@
       "distribution": "internal",
       "environment": "preview",
       "env": {
-        "EXPO_PUBLIC_DATA_SOURCE": "supabase"
+        "EXPO_PUBLIC_DATA_SOURCE": "nhost"
       }
     },
     "production": {
       "autoIncrement": true,
       "environment": "production",
       "env": {
-        "EXPO_PUBLIC_DATA_SOURCE": "supabase"
+        "EXPO_PUBLIC_DATA_SOURCE": "nhost"
       }
     }
   },

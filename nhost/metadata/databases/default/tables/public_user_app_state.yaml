@@ -1,0 +1,30 @@
+table:
+  name: user_app_state
+  schema: public
+select_permissions:
+  - role: user
+    permission:
+      columns:
+        - user_id
+        - state
+        - updated_at
+      filter:
+        user_id:
+          _eq: X-Hasura-User-Id
+insert_permissions:
+  - role: user
+    permission:
+      check: {}
+      columns:
+        - state
+      set:
+        user_id: X-Hasura-User-Id
+update_permissions:
+  - role: user
+    permission:
+      columns:
+        - state
+      filter:
+        user_id:
+          _eq: X-Hasura-User-Id
+      check: null

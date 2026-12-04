@@ -1,0 +1,40 @@
+table:
+  name: profiles
+  schema: public
+select_permissions:
+  - role: user
+    permission:
+      columns:
+        - id
+        - display_name
+        - email
+        - plan_tier
+        - onboarding_completed_at
+        - created_at
+        - updated_at
+      filter:
+        id:
+          _eq: X-Hasura-User-Id
+insert_permissions:
+  - role: user
+    permission:
+      check:
+        id:
+          _eq: X-Hasura-User-Id
+      columns:
+        - id
+        - display_name
+        - email
+        - onboarding_completed_at
+update_permissions:
+  - role: user
+    permission:
+      columns:
+        - display_name
+        - email
+        - onboarding_completed_at
+        - updated_at
+      filter:
+        id:
+          _eq: X-Hasura-User-Id
+      check: null

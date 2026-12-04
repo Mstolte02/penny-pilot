@@ -18,6 +18,8 @@ export const CONSENT_STORAGE_KEY = 'penny:consent';
  * Bump this whenever the meaning of consent changes (new data use, new provider,
  * materially revised privacy policy). Prior-version records stay in the trail;
  * the user is re-prompted for the new version.
+ * The same string is the Hasura insert preset in
+ * `nhost/metadata/databases/default/tables/public_user_consents.yaml`. Change both.
  */
 export const CONSENT_VERSION = '2026-07-19';
 

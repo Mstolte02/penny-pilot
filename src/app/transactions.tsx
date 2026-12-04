@@ -366,7 +366,7 @@ export default function TransactionsScreen() {
     // The sample review cards (and their "AI" guesses) exist only for the local
     // demo service. Production builds run on Supabase; this screen does not ask
     // the demo queue for anything, including when a developer is still on mock data.
-    if (env.dataSource !== 'supabase') {
+    if (env.dataSource !== 'nhost') {
       setCategories([]);
       setReviewItems([]);
       setSuggestions({});

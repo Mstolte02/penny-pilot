@@ -1,4 +1,5 @@
--- Penny Pilot schema for Nhost. Auth users live in auth.users.
+-- Penny Pilot schema for Nhost Postgres 18. Auth users live in auth.users.
+-- gen_random_uuid() is built into pg_catalog. Triggers use EXECUTE FUNCTION.
 -- Values that contain hyphens are text plus a check, so Hasura can expose them
 -- as strings. Postgres enum names cannot contain a hyphen in GraphQL.
 

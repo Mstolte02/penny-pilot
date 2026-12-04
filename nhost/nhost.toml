@@ -1,13 +1,15 @@
 [global]
 
 [hasura]
-version = 'v2.46.0-ce'
+version = 'v2.48.10-ce'
 adminSecret = '{{ secrets.HASURA_GRAPHQL_ADMIN_SECRET }}'
 webhookSecret = '{{ secrets.NHOST_WEBHOOK_SECRET }}'
 
 [[hasura.jwtSecrets]]
-type = 'HS256'
-key = '{{ secrets.HASURA_GRAPHQL_JWT_SECRET }}'
+key = "{{ secrets.NHOST_JWT_PUBLIC_KEY }}"
+kid = "{{ secrets.NHOST_JWT_KID }}"
+signingKey = "{{ secrets.NHOST_JWT_PRIVATE_KEY }}"
+type = "RS256"
 
 [hasura.settings]
 corsDomain = ['*']
@@ -28,10 +30,10 @@ httpPoolSize = 100
 
 [functions]
 [functions.node]
-version = 22
+version = 24
 
 [auth]
-version = '0.38.1'
+version = '0.54.0'
 
 [auth.elevatedPrivileges]
 mode = 'disabled'
@@ -97,7 +99,7 @@ keyId = '{{ secrets.APPLE_KEY_ID }}'
 privateKey = '{{ secrets.APPLE_PRIVATE_KEY }}'
 audience = 'com.pennypilot.finance'
 
-[auth.method.oauth.azuread]
+[auth.method.oauth.entraid]
 tenant = 'common'
 enabled = false
 
@@ -143,6 +145,18 @@ enabled = false
 [auth.method.oauth.workos]
 enabled = false
 
+[auth.oauth2Provider]
+enabled = false
+
+[auth.oauth2Provider.accessToken]
+expiresIn = 900
+
+[auth.oauth2Provider.refreshToken]
+expiresIn = 2592000
+
+[auth.oauth2Provider.clientIdMetadataDocument]
+enabled = false
+
 [auth.method.webauthn]
 enabled = false
 
@@ -177,7 +191,7 @@ limit = 100
 interval = '1m'
 
 [postgres]
-version = '14.18-20250728-1'
+version = '18.7-20261118-1'
 
 [postgres.resources]
 [postgres.resources.storage]
@@ -186,7 +200,7 @@ capacity = 1
 [provider]
 
 [storage]
-version = '0.7.2'
+version = '0.17.0'
 
 [observability]
 [observability.grafana]

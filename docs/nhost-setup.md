@@ -54,7 +54,9 @@ In **Settings → Secrets**, set:
 | `PLAID_ANDROID_PACKAGE_NAME` | `com.pennypilot.finance` |
 | `PLAID_TOKEN_ENCRYPTION_KEY` | `openssl rand -base64 32` |
 
-`NHOST_ADMIN_SECRET`, `NHOST_JWT_SECRET`, `NHOST_GRAPHQL_URL`, and `NHOST_AUTH_URL` are injected into Functions. Do not copy the admin secret into the Expo app or into Vercel.
+Hasura verifies session tokens with RS256. `nhost.toml` reads `NHOST_JWT_PUBLIC_KEY`, `NHOST_JWT_PRIVATE_KEY`, and `NHOST_JWT_KID`, which the platform creates with the project. Do not add a secret named `HASURA_GRAPHQL_JWT_SECRET`.
+
+`NHOST_ADMIN_SECRET`, `NHOST_JWT_SECRET` (the rendered RS256 config), `NHOST_GRAPHQL_URL`, and `NHOST_AUTH_URL` are injected into Functions. Do not copy the admin secret into the Expo app or into Vercel.
 
 The consent version `2026-07-19` is a Hasura column preset in `nhost/metadata/databases/default/tables/public_user_consents.yaml`. When `CONSENT_VERSION` in `src/constants/consent.ts` changes, change that preset in the same commit. Clients cannot write `version` or `created_at`.
 

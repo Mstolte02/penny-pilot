@@ -51,6 +51,12 @@ configuration:
       custom_name: updatedAt
     webauthn_current_challenge:
       custom_name: currentChallenge
+    otp_attempts:
+      custom_name: otpAttempts
+    new_phone_number:
+      custom_name: newPhoneNumber
+    pending_sms_deanonymize_options:
+      custom_name: pendingSmsDeanonymizeOptions
   custom_column_names:
     active_mfa_type: activeMfaType
     avatar_url: avatarUrl
@@ -76,6 +82,9 @@ configuration:
     totp_secret: totpSecret
     updated_at: updatedAt
     webauthn_current_challenge: currentChallenge
+    otp_attempts: otpAttempts
+    new_phone_number: newPhoneNumber
+    pending_sms_deanonymize_options: pendingSmsDeanonymizeOptions
   custom_name: users
   custom_root_fields:
     delete: deleteUsers
@@ -92,20 +101,6 @@ object_relationships:
     using:
       foreign_key_constraint_on: default_role
 array_relationships:
-  - name: community_memberships
-    using:
-      foreign_key_constraint_on:
-        column: user_id
-        table:
-          name: community_members
-          schema: public
-  - name: notifications
-    using:
-      foreign_key_constraint_on:
-        column: user_id
-        table:
-          name: notifications
-          schema: public
   - name: oauth2AuthRequests
     using:
       foreign_key_constraint_on:
@@ -126,6 +121,13 @@ array_relationships:
         column: user_id
         table:
           name: oauth2_refresh_tokens
+          schema: auth
+  - name: pkceAuthorizationCodes
+    using:
+      foreign_key_constraint_on:
+        column: user_id
+        table:
+          name: pkce_authorization_codes
           schema: auth
   - name: refreshTokens
     using:

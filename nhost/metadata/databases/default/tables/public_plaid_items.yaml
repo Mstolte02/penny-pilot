@@ -1,0 +1,26 @@
+table:
+  name: plaid_items
+  schema: public
+array_relationships:
+  - name: bank_accounts
+    using:
+      foreign_key_constraint_on:
+        column: plaid_item_id
+        table:
+          name: bank_accounts
+          schema: public
+select_permissions:
+  - role: user
+    permission:
+      columns:
+        - id
+        - user_id
+        - institution_id
+        - institution_name
+        - status
+        - last_synced_at
+        - created_at
+        - updated_at
+      filter:
+        user_id:
+          _eq: X-Hasura-User-Id

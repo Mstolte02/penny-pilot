@@ -1,32 +1,28 @@
 import {
-  supabaseAppStateService,
-  supabaseAuthService,
-  supabaseBankSyncService,
-  supabaseCategorizationService,
-  supabaseConsentService,
-  supabaseFinanceDataService,
-  supabaseForecastService,
-} from '@/services/supabase-services';
+  nhostAppStateService,
+  nhostAuthService,
+  nhostBankSyncService,
+  nhostCategorizationService,
+  nhostConsentService,
+  nhostFinanceDataService,
+  nhostForecastService,
+} from '@/services/nhost-services';
 
 type DemoModule = typeof import('@/services/mock-finance-service');
 
 function loadDemo(): DemoModule {
-  // Local demo only. A production web or EAS build sets EXPO_PUBLIC_DATA_SOURCE
-  // to supabase (and refuses to build otherwise), so this require is unused there
-  // and the demo review queue is not part of that bundle.
-  // The require is intentional: a static import would ship the demo queue in every build.
+  // Local demo only. Production web and EAS builds require EXPO_PUBLIC_DATA_SOURCE=nhost,
+  // so this require is unused there and the demo review queue stays out of that bundle.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   return require('@/services/mock-finance-service') as DemoModule;
 }
 
-const demo = process.env.EXPO_PUBLIC_DATA_SOURCE === 'supabase' ? null : loadDemo();
+const demo = process.env.EXPO_PUBLIC_DATA_SOURCE === 'nhost' ? null : loadDemo();
 
-export const authService = demo ? demo.mockAuthService : supabaseAuthService;
-export const consentService = demo ? demo.mockConsentService : supabaseConsentService;
-export const bankSyncService = demo ? demo.mockBankSyncService : supabaseBankSyncService;
-export const financeDataService = demo ? demo.mockFinanceDataService : supabaseFinanceDataService;
-export const categorizationService = demo
-  ? demo.mockCategorizationService
-  : supabaseCategorizationService;
-export const forecastService = demo ? demo.mockForecastService : supabaseForecastService;
-export const appStateService = demo ? demo.mockAppStateService : supabaseAppStateService;
+export const authService = demo ? demo.mockAuthService : nhostAuthService;
+export const consentService = demo ? demo.mockConsentService : nhostConsentService;
+export const bankSyncService = demo ? demo.mockBankSyncService : nhostBankSyncService;
+export const financeDataService = demo ? demo.mockFinanceDataService : nhostFinanceDataService;
+export const categorizationService = demo ? demo.mockCategorizationService : nhostCategorizationService;
+export const forecastService = demo ? demo.mockForecastService : nhostForecastService;
+export const appStateService = demo ? demo.mockAppStateService : nhostAppStateService;

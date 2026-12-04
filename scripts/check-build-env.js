@@ -13,10 +13,10 @@ if (!guarded) {
 
 const label = profile || 'vercel production';
 const problems = [];
-if (process.env.EXPO_PUBLIC_DATA_SOURCE !== 'supabase') {
-  problems.push(`EXPO_PUBLIC_DATA_SOURCE is "${process.env.EXPO_PUBLIC_DATA_SOURCE ?? ''}", not "supabase"`);
+if (process.env.EXPO_PUBLIC_DATA_SOURCE !== 'nhost') {
+  problems.push(`EXPO_PUBLIC_DATA_SOURCE is "${process.env.EXPO_PUBLIC_DATA_SOURCE ?? ''}", not "nhost"`);
 }
-for (const name of ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY']) {
+for (const name of ['EXPO_PUBLIC_NHOST_SUBDOMAIN', 'EXPO_PUBLIC_NHOST_REGION']) {
   if (!process.env[name]) problems.push(`${name} is not set`);
 }
 
@@ -25,7 +25,7 @@ if (problems.length > 0) {
   for (const problem of problems) console.error(`  - ${problem}`);
   if (vercelProduction && !profile) {
     console.error(
-      '\nSet EXPO_PUBLIC_DATA_SOURCE=supabase, EXPO_PUBLIC_SUPABASE_URL, and EXPO_PUBLIC_SUPABASE_ANON_KEY' +
+      '\nSet EXPO_PUBLIC_DATA_SOURCE=nhost, EXPO_PUBLIC_NHOST_SUBDOMAIN, and EXPO_PUBLIC_NHOST_REGION' +
         '\nas Production environment variables in the Vercel project, then redeploy.\n'
     );
   } else {
@@ -37,4 +37,4 @@ if (problems.length > 0) {
   process.exit(1);
 }
 
-console.log(`Build env OK for "${label}": live Supabase data.`);
+console.log(`Build env OK for "${label}": live Nhost data.`);

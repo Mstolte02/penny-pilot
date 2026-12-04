@@ -1,0 +1,53 @@
+table:
+  name: setup_preferences
+  schema: public
+select_permissions:
+  - role: user
+    permission:
+      columns:
+        - user_id
+        - budget_style
+        - selected_category_template_ids
+        - selected_goal_kinds
+        - guidance_tone
+        - bank_sync_intent
+        - completed_at
+        - updated_at
+      filter:
+        user_id:
+          _eq: X-Hasura-User-Id
+insert_permissions:
+  - role: user
+    permission:
+      check: {}
+      columns:
+        - budget_style
+        - selected_category_template_ids
+        - selected_goal_kinds
+        - guidance_tone
+        - bank_sync_intent
+        - completed_at
+        - updated_at
+      set:
+        user_id: X-Hasura-User-Id
+update_permissions:
+  - role: user
+    permission:
+      columns:
+        - budget_style
+        - selected_category_template_ids
+        - selected_goal_kinds
+        - guidance_tone
+        - bank_sync_intent
+        - completed_at
+        - updated_at
+      filter:
+        user_id:
+          _eq: X-Hasura-User-Id
+      check: null
+delete_permissions:
+  - role: user
+    permission:
+      filter:
+        user_id:
+          _eq: X-Hasura-User-Id

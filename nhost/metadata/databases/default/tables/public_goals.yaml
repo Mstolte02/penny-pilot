@@ -1,0 +1,63 @@
+table:
+  name: goals
+  schema: public
+select_permissions:
+  - role: user
+    permission:
+      columns:
+        - id
+        - user_id
+        - kind
+        - name
+        - target_amount
+        - current_amount
+        - target_date
+        - monthly_contribution_target
+        - linked_account_id
+        - status
+        - created_at
+        - updated_at
+      filter:
+        user_id:
+          _eq: X-Hasura-User-Id
+insert_permissions:
+  - role: user
+    permission:
+      check: {}
+      columns:
+        - id
+        - kind
+        - name
+        - target_amount
+        - current_amount
+        - target_date
+        - monthly_contribution_target
+        - linked_account_id
+        - status
+        - created_at
+        - updated_at
+      set:
+        user_id: X-Hasura-User-Id
+update_permissions:
+  - role: user
+    permission:
+      columns:
+        - kind
+        - name
+        - target_amount
+        - current_amount
+        - target_date
+        - monthly_contribution_target
+        - linked_account_id
+        - status
+        - updated_at
+      filter:
+        user_id:
+          _eq: X-Hasura-User-Id
+      check: null
+delete_permissions:
+  - role: user
+    permission:
+      filter:
+        user_id:
+          _eq: X-Hasura-User-Id

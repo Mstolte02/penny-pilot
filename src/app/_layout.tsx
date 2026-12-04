@@ -8,6 +8,7 @@ import { Nunito_700Bold } from '@expo-google-fonts/nunito/700Bold';
 import { Nunito_800ExtraBold } from '@expo-google-fonts/nunito/800ExtraBold';
 import { Nunito_900Black } from '@expo-google-fonts/nunito/900Black';
 import { useFonts } from 'expo-font';
+import { useEffect, useState } from 'react';
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 
@@ -16,6 +17,7 @@ import { ConsentGate } from '@/components/consent-gate';
 import { Colors } from '@/constants/theme';
 import { ThemePreferenceProvider, useThemePreference } from '@/hooks/theme-preference';
 import { FinanceProvider } from '@/services/finance-store';
+import { hydrateNhostSession } from '@/services/nhost-client';
 
 function navigationTheme(scheme: 'light' | 'dark') {
   const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
@@ -56,6 +58,7 @@ function ThemedNavigation() {
 }
 
 export default function TabLayout() {
+  const [sessionReady, setSessionReady] = useState(false);
   // The flight-deck type pair (Nunito + Fraunces). Render nothing until it loads so
   // no screen flashes in a fallback face.
   const [fontsLoaded, fontError] = useFonts({
@@ -70,7 +73,12 @@ export default function TabLayout() {
     Nunito_900Black,
   });
 
+  useEffect(() => {
+    hydrateNhostSession().finally(() => setSessionReady(true));
+  }, []);
+
   if (!fontsLoaded && !fontError) return null;
+  if (!sessionReady) return null;
 
   return (
     <ThemePreferenceProvider>

@@ -8,7 +8,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { authService } from '@/services';
-import { completeSupabaseOAuthCallback } from '@/services/supabase-services';
+import { completeNhostOAuthCallback } from '@/services/nhost-services';
 
 export default function AuthCallbackScreen() {
   const params = useLocalSearchParams<{ code?: string; error?: string; error_description?: string }>();
@@ -45,7 +45,7 @@ export default function AuthCallbackScreen() {
         throw new Error('No authorization code was returned.');
       }
 
-      await completeSupabaseOAuthCallback(code);
+      await completeNhostOAuthCallback(code);
       await authService.getCurrentUser();
     }
 

@@ -1,0 +1,16 @@
+table:
+  name: entitlements
+  schema: public
+select_permissions:
+  - role: user
+    permission:
+      columns:
+        - user_id
+        - key
+        - active
+        - source
+        - expires_at
+        - updated_at
+      filter:
+        user_id:
+          _eq: X-Hasura-User-Id

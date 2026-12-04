@@ -1,15 +1,17 @@
-export type DataSource = 'mock' | 'supabase';
+export type DataSource = 'mock' | 'nhost';
+
+const rawSource = process.env.EXPO_PUBLIC_DATA_SOURCE ?? 'mock';
 
 export const env = {
-  dataSource: (process.env.EXPO_PUBLIC_DATA_SOURCE ?? 'mock') as DataSource,
-  supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL ?? '',
-  supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '',
+  dataSource: (rawSource === 'nhost' ? 'nhost' : 'mock') as DataSource,
+  nhostSubdomain: process.env.EXPO_PUBLIC_NHOST_SUBDOMAIN ?? '',
+  nhostRegion: process.env.EXPO_PUBLIC_NHOST_REGION ?? '',
 };
 
-export function assertSupabaseEnv() {
-  if (!env.supabaseUrl || !env.supabaseAnonKey) {
+export function assertNhostEnv() {
+  if (!env.nhostSubdomain || !env.nhostRegion) {
     throw new Error(
-      'Missing EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_ANON_KEY. Copy .env.example to .env and fill in your Supabase project values.'
+      'Missing EXPO_PUBLIC_NHOST_SUBDOMAIN or EXPO_PUBLIC_NHOST_REGION. Copy .env.example to .env and fill in your Nhost project.'
     );
   }
 }

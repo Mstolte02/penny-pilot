@@ -1,0 +1,678 @@
+import { generatePKCEPair } from '@nhost/nhost-js/auth';
+import * as Linking from 'expo-linking';
+import * as WebBrowser from 'expo-web-browser';
+import { Platform } from 'react-native';
+
+import type {
+  BankAccount,
+  BankInstitution,
+  Budget,
+  BudgetLine,
+  Category,
+  Entitlement,
+  ForecastSnapshot,
+  Goal,
+  MerchantRule,
+  SetupPreferences,
+  Subcategory,
+  Transaction,
+  UserProfile,
+} from '@/domain/finance';
+import type {
+  AppStateService,
+  AuthService,
+  BankSyncService,
+  CategorizationService,
+  CategorizationSuggestion,
+  ConsentService,
+  FinanceDataService,
+  ForecastService,
+} from '@/services/contracts';
+import type { BankFeedRow } from '@/services/bank-feed';
+import {
+  currentNhostUserId,
+  graphql,
+  nhost,
+  onNhostUser,
+  requireNhost,
+  savePkceVerifier,
+  takePkceVerifier,
+} from '@/services/nhost-client';
+import { drainSync, type SyncPage } from '@/services/sync-pages';
+
+WebBrowser.maybeCompleteAuthSession();
+
+function messageFrom(error: unknown, fallback: string) {
+  if (error && typeof error === 'object' && 'body' in error) {
+    const body = (error as { body?: { error?: string; message?: string } }).body;
+    if (typeof body?.error === 'string') return body.error;
+    if (typeof body?.message === 'string') return body.message;
+  }
+  return error instanceof Error ? error.message : fallback;
+}
+
+async function callFunction<T>(path: string, body: unknown, fallback: string): Promise<T> {
+  try {
+    const response = await requireNhost().functions.post<T>(path, body);
+    return response.body;
+  } catch (error) {
+    throw new Error(messageFrom(error, fallback));
+  }
+}
+
+function asNumber(value: unknown) {
+  return typeof value === 'number' ? value : Number(value ?? 0);
+}
+
+async function startOAuth(provider: 'apple' | 'google') {
+  const client = requireNhost();
+  const { verifier, challenge } = await generatePKCEPair();
+  await savePkceVerifier(verifier);
+  const redirectTo = Linking.createURL('auth/callback');
+  const url = client.auth.signInProviderURL(provider, { redirectTo, codeChallenge: challenge });
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    window.location.assign(url);
+    return new Promise(() => undefined);
+  }
+  const result = await WebBrowser.openAuthSessionAsync(url, redirectTo);
+  if (result.type !== 'success') {
+    throw new Error(`${provider} sign-in was cancelled or could not complete.`);
+  }
+  const code = new URL(result.url).searchParams.get('code');
+  if (!code) throw new Error(`${provider} sign-in did not return an authorization code.`);
+  await completeNhostOAuthCallback(code);
+}
+
+export async function completeNhostOAuthCallback(code: string) {
+  const verifier = await takePkceVerifier();
+  if (!verifier) {
+    throw new Error('Sign-in could not be verified. Start it again from this device.');
+  }
+  await requireNhost().auth.tokenExchange({ code, codeVerifier: verifier });
+}
+
+async function loadProfile(userId: string): Promise<UserProfile> {
+  const data = await graphql<{ profiles: Record<string, unknown>[] }>(
+    `query Profile($id: uuid!) {
+      profiles(where: {id: {_eq: $id}}, limit: 1) {
+        id display_name email plan_tier onboarding_completed_at created_at updated_at
+      }
+    }`,
+    { id: userId }
+  );
+  const row = data.profiles[0];
+  if (row) return mapProfile(row);
+  const session = nhost?.sessionStorage.get();
+  const created = await graphql<{ insert_profiles_one: Record<string, unknown> }>(
+    `mutation CreateProfile($object: profiles_insert_input!) {
+      insert_profiles_one(object: $object) {
+        id display_name email plan_tier onboarding_completed_at created_at updated_at
+      }
+    }`,
+    {
+      object: {
+        id: userId,
+        email: null,
+        display_name: session?.decodedToken?.['name'] ?? null,
+      },
+    }
+  );
+  return mapProfile(created.insert_profiles_one);
+}
+
+function mapProfile(row: Record<string, unknown>): UserProfile {
+  return {
+    id: row.id as string,
+    displayName: (row.display_name as string | null) ?? null,
+    email: (row.email as string | null) ?? null,
+    authProviders: [],
+    planTier: row.plan_tier as UserProfile['planTier'],
+    onboardingCompletedAt: (row.onboarding_completed_at as string | null) ?? null,
+    createdAt: row.created_at as string,
+    updatedAt: row.updated_at as string,
+  };
+}
+
+const starterCategoryTemplates: { name: string; kind: Category['kind']; subcategories: string[] }[] = [
+  { name: 'Housing', kind: 'fixed', subcategories: ['Rent', 'Utilities', 'Internet', 'Repairs'] },
+  { name: 'Food', kind: 'variable', subcategories: ['Groceries', 'Dining out', 'Coffee'] },
+  { name: 'Transportation', kind: 'variable', subcategories: ['Gas', 'Car payment', 'Insurance', 'Maintenance'] },
+  { name: 'Shopping', kind: 'variable', subcategories: ['Household', 'Clothing', 'Personal care'] },
+  { name: 'Goals', kind: 'savings', subcategories: ['Home fund', 'Car fund', 'Loan payoff'] },
+];
+
+export const nhostAuthService: AuthService = {
+  async getCurrentUser() {
+    const userId = currentNhostUserId();
+    if (!userId) return null;
+    return loadProfile(userId);
+  },
+  async signInWithApple() {
+    await startOAuth('apple');
+    const user = await this.getCurrentUser();
+    if (!user) throw new Error("You're signed in with Apple, but your profile didn't load.");
+    return user;
+  },
+  async signInWithGoogle() {
+    await startOAuth('google');
+    const user = await this.getCurrentUser();
+    if (!user) throw new Error("You're signed in with Google, but your profile didn't load.");
+    return user;
+  },
+  async signOut() {
+    const client = requireNhost();
+    const refreshToken = client.sessionStorage.get()?.refreshToken;
+    await client.auth.signOut({ refreshToken, all: false });
+    client.sessionStorage.remove();
+  },
+  async deleteAccount() {
+    await callFunction('delete-account', {}, 'Could not delete your account.');
+    requireNhost().sessionStorage.remove();
+  },
+};
+
+export const nhostConsentService: ConsentService = {
+  async recordConsent({ types, method }) {
+    if (!currentNhostUserId()) return;
+    await graphql(
+      `mutation Consent($objects: [user_consents_insert_input!]!) {
+        insert_user_consents(objects: $objects) { affected_rows }
+      }`,
+      {
+        objects: types.map((consent_type) => ({
+          consent_type,
+          method,
+          app_version: '1.0.0',
+        })),
+      }
+    );
+  },
+};
+
+async function syncFunction(body: Record<string, unknown>) {
+  return drainSync(() =>
+    callFunction<SyncPage>('plaid-sync-transactions', body, 'Could not sync your banks.')
+  );
+}
+
+export const nhostBankSyncService: BankSyncService = {
+  async createLinkToken(options = {}) {
+    return callFunction('plaid-create-link-token', {
+      itemId: options.itemId ?? null,
+      platform: Platform.OS,
+    }, 'Could not create Plaid Link token.');
+  },
+  async exchangePublicToken(publicToken) {
+    return callFunction('plaid-exchange-public-token', { publicToken }, 'Could not finish bank connection.');
+  },
+  async listInstitutions() {
+    const data = await graphql<{ plaid_items: Record<string, unknown>[] }>(
+      `query Institutions {
+        plaid_items(order_by: {created_at: asc}) {
+          id user_id institution_id institution_name status last_synced_at
+        }
+      }`
+    );
+    return data.plaid_items.map((row) => ({
+      id: row.id as string,
+      userId: row.user_id as string,
+      provider: 'plaid' as const,
+      providerInstitutionId: row.institution_id as string,
+      name: (row.institution_name as string) ?? 'Connected bank',
+      logoUrl: null,
+      status: row.status as BankInstitution['status'],
+      lastSyncedAt: (row.last_synced_at as string | null) ?? null,
+    }));
+  },
+  async removeInstitution(institutionId) {
+    await callFunction('plaid-remove-item', { itemId: institutionId }, 'Could not disconnect that bank.');
+  },
+  async syncTransactions(institutionId) {
+    return syncFunction({ institutionId });
+  },
+  async listAccounts() {
+    const data = await graphql<{ bank_accounts: Record<string, unknown>[] }>(
+      `query Accounts {
+        bank_accounts(where: {hidden: {_eq: false}}) {
+          id user_id plaid_item_id provider_account_id name official_name mask kind
+          current_balance available_balance iso_currency_code hidden
+        }
+      }`
+    );
+    return data.bank_accounts.map((row) => ({
+      id: row.id as string,
+      userId: row.user_id as string,
+      institutionId: row.plaid_item_id as string,
+      providerAccountId: row.provider_account_id as string,
+      name: row.name as string,
+      officialName: (row.official_name as string | null) ?? null,
+      mask: (row.mask as string | null) ?? null,
+      kind: row.kind as BankAccount['kind'],
+      currentBalance: row.current_balance == null ? null : asNumber(row.current_balance),
+      availableBalance: row.available_balance == null ? null : asNumber(row.available_balance),
+      isoCurrencyCode: row.iso_currency_code as string,
+      hidden: Boolean(row.hidden),
+    }));
+  },
+  async syncAll() {
+    return syncFunction({});
+  },
+  async listBankFeed() {
+    const rows: Record<string, unknown>[] = [];
+    for (let offset = 0; ; offset += 1000) {
+      const data = await graphql<{ transactions: Record<string, unknown>[] }>(
+        `query Feed($limit: Int!, $offset: Int!) {
+          transactions(order_by: [{date: desc}, {id: asc}], limit: $limit, offset: $offset) {
+            id date merchant_name original_description amount kind pending excluded_from_budget
+            raw_provider_payload
+            category { name }
+            subcategory { name }
+          }
+        }`,
+        { limit: 1000, offset }
+      );
+      rows.push(...data.transactions);
+      if (data.transactions.length < 1000) break;
+    }
+    return rows.map((row) => {
+      const payload = (row.raw_provider_payload ?? {}) as {
+        personal_finance_category?: { primary?: string; detailed?: string; confidence_level?: string };
+      };
+      const pfc = payload.personal_finance_category ?? null;
+      const category = row.category as { name?: string } | null;
+      const subcategory = row.subcategory as { name?: string } | null;
+      return {
+        id: row.id as string,
+        date: row.date as string,
+        merchantName: (row.merchant_name as string) ?? '',
+        originalDescription: (row.original_description as string) ?? '',
+        amount: asNumber(row.amount),
+        kind: row.kind as BankFeedRow['kind'],
+        pending: Boolean(row.pending),
+        excludedFromBudget: Boolean(row.excluded_from_budget),
+        serverCategory: category?.name ?? null,
+        serverSubcategory: subcategory?.name ?? null,
+        pfcPrimary: pfc?.primary ?? null,
+        pfcDetailed: pfc?.detailed ?? null,
+        pfcConfidence: pfc?.confidence_level ?? null,
+      };
+    });
+  },
+  async clearServerReviewQueue() {
+    await graphql(
+      `mutation Clear {
+        update_transactions(where: {needs_review: {_eq: true}}, _set: {needs_review: false}) { affected_rows }
+      }`
+    );
+  },
+};
+
+const categorySelection = `
+  id user_id name kind sort_order archived_at
+  subcategories(order_by: {sort_order: asc}) { id user_id category_id name sort_order archived_at }
+`;
+
+function mapCategory(row: Record<string, unknown>): Category & { subcategories: Subcategory[] } {
+  return {
+    id: row.id as string,
+    userId: row.user_id as string,
+    name: row.name as string,
+    kind: row.kind as Category['kind'],
+    sortOrder: row.sort_order as number,
+    archivedAt: (row.archived_at as string | null) ?? null,
+    subcategories: ((row.subcategories as Record<string, unknown>[] | null) ?? []).map((subcategory) => ({
+      id: subcategory.id as string,
+      userId: subcategory.user_id as string,
+      categoryId: subcategory.category_id as string,
+      name: subcategory.name as string,
+      sortOrder: subcategory.sort_order as number,
+      archivedAt: (subcategory.archived_at as string | null) ?? null,
+    })),
+  };
+}
+
+async function createStarterCategories() {
+  const created = await graphql<{ insert_categories: { returning: { id: string; name: string }[] } }>(
+    `mutation Categories($objects: [categories_insert_input!]!) {
+      insert_categories(objects: $objects) { returning { id name } }
+    }`,
+    {
+      objects: starterCategoryTemplates.map((category, index) => ({
+        name: category.name,
+        kind: category.kind,
+        sort_order: index,
+      })),
+    }
+  );
+  const subcategoryRows = created.insert_categories.returning.flatMap((category) => {
+    const template = starterCategoryTemplates.find((item) => item.name === category.name);
+    return (template?.subcategories ?? []).map((name, index) => ({
+      category_id: category.id,
+      name,
+      sort_order: index,
+    }));
+  });
+  if (subcategoryRows.length === 0) return;
+  await graphql(
+    `mutation Subs($objects: [subcategories_insert_input!]!) {
+      insert_subcategories(objects: $objects) { affected_rows }
+    }`,
+    { objects: subcategoryRows }
+  );
+}
+
+export const nhostFinanceDataService: FinanceDataService = {
+  async getSetupPreferences() {
+    const data = await graphql<{ setup_preferences: Record<string, unknown>[] }>(
+      `query Prefs { setup_preferences(limit: 1) {
+        user_id budget_style selected_category_template_ids selected_goal_kinds guidance_tone bank_sync_intent completed_at
+      } }`
+    );
+    const row = data.setup_preferences[0];
+    if (!row) return null;
+    return {
+      userId: row.user_id,
+      budgetStyle: row.budget_style,
+      selectedCategoryTemplateIds: row.selected_category_template_ids,
+      selectedGoalKinds: row.selected_goal_kinds,
+      guidanceTone: row.guidance_tone,
+      bankSyncIntent: row.bank_sync_intent,
+      completedAt: row.completed_at,
+    } as SetupPreferences;
+  },
+  async saveSetupPreferences(preferences) {
+    await graphql(
+      `mutation SavePrefs($object: setup_preferences_insert_input!) {
+        insert_setup_preferences_one(
+          object: $object
+          on_conflict: {
+            constraint: setup_preferences_pkey
+            update_columns: [budget_style, selected_category_template_ids, selected_goal_kinds, guidance_tone, bank_sync_intent, completed_at, updated_at]
+          }
+        ) { user_id }
+      }`,
+      {
+        object: {
+          budget_style: preferences.budgetStyle,
+          selected_category_template_ids: preferences.selectedCategoryTemplateIds,
+          selected_goal_kinds: preferences.selectedGoalKinds,
+          guidance_tone: preferences.guidanceTone,
+          bank_sync_intent: preferences.bankSyncIntent,
+          completed_at: preferences.completedAt,
+          updated_at: new Date().toISOString(),
+        },
+      }
+    );
+  },
+  async listCategories() {
+    const load = () =>
+      graphql<{ categories: Record<string, unknown>[] }>(
+        `query Categories { categories(where: {archived_at: {_is_null: true}}, order_by: {sort_order: asc}) { ${categorySelection} } }`
+      );
+    let data = await load();
+    if (data.categories.length === 0) {
+      await createStarterCategories();
+      data = await load();
+    }
+    return data.categories.map(mapCategory);
+  },
+  async listTransactionsNeedingReview() {
+    const data = await graphql<{ transactions: Record<string, unknown>[] }>(
+      `query Review {
+        transactions(where: {needs_review: {_eq: true}}, order_by: {date: desc}) {
+          id user_id account_id provider_transaction_id date merchant_name original_description amount kind
+          category_id subcategory_id category_confidence needs_review pending excluded_from_budget created_at updated_at
+        }
+      }`
+    );
+    return data.transactions.map(mapTransaction);
+  },
+  async listBudgets() {
+    const data = await graphql<{ budgets: Record<string, unknown>[] }>(
+      `query Budgets {
+        budgets(order_by: {month: desc}) {
+          id user_id name month style income_target savings_target created_at updated_at
+          budget_lines { id user_id budget_id category_id subcategory_id kind name planned_amount actual_amount sort_order }
+        }
+      }`
+    );
+    return data.budgets.map((row) => ({
+      id: row.id,
+      userId: row.user_id,
+      name: row.name,
+      month: row.month,
+      style: row.style,
+      incomeTarget: asNumber(row.income_target),
+      savingsTarget: asNumber(row.savings_target),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      lines: ((row.budget_lines as Record<string, unknown>[]) ?? []).map((line) => ({
+        id: line.id,
+        userId: line.user_id,
+        budgetId: line.budget_id,
+        categoryId: line.category_id,
+        subcategoryId: line.subcategory_id,
+        kind: line.kind,
+        name: line.name,
+        plannedAmount: asNumber(line.planned_amount),
+        actualAmount: asNumber(line.actual_amount),
+        sortOrder: line.sort_order,
+      })),
+    })) as (Budget & { lines: BudgetLine[] })[];
+  },
+  async listGoals() {
+    const data = await graphql<{ goals: Record<string, unknown>[] }>(
+      `query Goals {
+        goals(where: {status: {_eq: active}}, order_by: {created_at: asc}) {
+          id user_id kind name target_amount current_amount target_date monthly_contribution_target
+          linked_account_id status created_at updated_at
+        }
+      }`
+    );
+    return data.goals.map((row) => ({
+      ...row,
+      userId: row.user_id,
+      targetAmount: asNumber(row.target_amount),
+      currentAmount: asNumber(row.current_amount),
+      monthlyContributionTarget:
+        row.monthly_contribution_target == null ? null : asNumber(row.monthly_contribution_target),
+    })) as Goal[];
+  },
+  async listEntitlements() {
+    const data = await graphql<{ entitlements: Record<string, unknown>[] }>(
+      `query Entitlements { entitlements(where: {active: {_eq: true}}) { user_id key active source expires_at } }`
+    );
+    return data.entitlements.map((row) => ({
+      userId: row.user_id,
+      key: row.key,
+      active: row.active,
+      source: row.source,
+      expiresAt: row.expires_at,
+    })) as Entitlement[];
+  },
+};
+
+function mapTransaction(row: Record<string, unknown>): Transaction {
+  return {
+    id: row.id as string,
+    userId: row.user_id as string,
+    accountId: row.account_id as string,
+    providerTransactionId: (row.provider_transaction_id as string | null) ?? null,
+    date: row.date as string,
+    merchantName: row.merchant_name as string,
+    originalDescription: row.original_description as string,
+    amount: asNumber(row.amount),
+    kind: row.kind as Transaction['kind'],
+    categoryId: (row.category_id as string | null) ?? null,
+    subcategoryId: (row.subcategory_id as string | null) ?? null,
+    categoryConfidence: row.category_confidence as Transaction['categoryConfidence'],
+    needsReview: Boolean(row.needs_review),
+    pending: Boolean(row.pending),
+    excludedFromBudget: Boolean(row.excluded_from_budget),
+    createdAt: row.created_at as string,
+    updatedAt: row.updated_at as string,
+  };
+}
+
+function normalizeMerchantName(value: string) {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+async function markTransactionReviewed(input: {
+  transactionId: string;
+  categoryId: string;
+  subcategoryId: string | null;
+  confidence: Transaction['categoryConfidence'];
+  rememberMerchant: boolean;
+}) {
+  const loaded = await graphql<{ transactions: { merchant_name: string; normalized_merchant: string }[] }>(
+    `query Tx($id: uuid!) { transactions(where: {id: {_eq: $id}}, limit: 1) { merchant_name normalized_merchant } }`,
+    { id: input.transactionId }
+  );
+  const transaction = loaded.transactions[0];
+  if (!transaction) throw new Error('That transaction was not found.');
+  await graphql(
+    `mutation Review($id: uuid!, $categoryId: uuid!, $subcategoryId: uuid, $confidence: category_confidence!, $updatedAt: timestamptz!) {
+      update_transactions(
+        where: {id: {_eq: $id}}
+        _set: {category_id: $categoryId, subcategory_id: $subcategoryId, category_confidence: $confidence, needs_review: false, updated_at: $updatedAt}
+      ) { affected_rows }
+    }`,
+    {
+      id: input.transactionId,
+      categoryId: input.categoryId,
+      subcategoryId: input.subcategoryId,
+      confidence: input.confidence,
+      updatedAt: new Date().toISOString(),
+    }
+  );
+  if (!input.rememberMerchant) return null;
+  const normalized = transaction.normalized_merchant || normalizeMerchantName(transaction.merchant_name);
+  const saved = await graphql<{ insert_merchant_rules_one: Record<string, unknown> }>(
+    `mutation Rule($object: merchant_rules_insert_input!) {
+      insert_merchant_rules_one(
+        object: $object
+        on_conflict: {
+          constraint: merchant_rules_user_id_normalized_merchant_key
+          update_columns: [category_id, subcategory_id, confidence, times_applied, last_applied_at, updated_at]
+        }
+      ) { id user_id normalized_merchant category_id subcategory_id confidence times_applied last_applied_at }
+    }`,
+    {
+      object: {
+        normalized_merchant: normalized,
+        category_id: input.categoryId,
+        subcategory_id: input.subcategoryId,
+        confidence: 'high',
+        times_applied: 1,
+        last_applied_at: new Date().toISOString(),
+      },
+    }
+  );
+  return mapMerchantRule(saved.insert_merchant_rules_one);
+}
+
+function mapMerchantRule(row: Record<string, unknown>): MerchantRule {
+  return {
+    id: row.id as string,
+    userId: row.user_id as string,
+    normalizedMerchant: row.normalized_merchant as string,
+    categoryId: row.category_id as string,
+    subcategoryId: (row.subcategory_id as string | null) ?? null,
+    confidence: row.confidence as MerchantRule['confidence'],
+    timesApplied: row.times_applied as number,
+    lastAppliedAt: (row.last_applied_at as string | null) ?? null,
+  };
+}
+
+export const nhostCategorizationService: CategorizationService = {
+  async suggestCategory(transaction): Promise<CategorizationSuggestion> {
+    const categories = await nhostFinanceDataService.listCategories();
+    const firstVariable = categories.find((category) => category.kind === 'variable') ?? categories[0];
+    if (!firstVariable) throw new Error('Add at least one category before reviewing transactions.');
+    const normalized = normalizeMerchantName(transaction.merchantName);
+    const rules = await graphql<{ merchant_rules: Record<string, unknown>[] }>(
+      `query Rule($merchant: String!) {
+        merchant_rules(where: {normalized_merchant: {_eq: $merchant}}, limit: 1) {
+          category_id subcategory_id
+        }
+      }`,
+      { merchant: normalized }
+    );
+    const rule = rules.merchant_rules[0];
+    if (rule) {
+      return {
+        transactionId: transaction.id,
+        categoryId: rule.category_id as string,
+        subcategoryId: (rule.subcategory_id as string | null) ?? null,
+        confidence: 'high',
+        source: 'merchant-rule',
+        rationale: 'Matched a merchant rule you previously approved.',
+      };
+    }
+    return {
+      transactionId: transaction.id,
+      categoryId: transaction.categoryId ?? firstVariable.id,
+      subcategoryId: transaction.subcategoryId ?? firstVariable.subcategories[0]?.id ?? null,
+      confidence: transaction.categoryConfidence === 'none' ? 'low' : transaction.categoryConfidence,
+      source: 'user-default',
+      rationale: 'Starter guess until Penny has enough merchant history for this user.',
+    };
+  },
+  async confirmCategory(suggestion) {
+    return markTransactionReviewed({
+      transactionId: suggestion.transactionId,
+      categoryId: suggestion.categoryId,
+      subcategoryId: suggestion.subcategoryId,
+      confidence: suggestion.confidence === 'none' ? 'medium' : suggestion.confidence,
+      rememberMerchant: true,
+    });
+  },
+  async overrideCategory(input) {
+    return markTransactionReviewed({
+      transactionId: input.transactionId,
+      categoryId: input.categoryId,
+      subcategoryId: input.subcategoryId,
+      confidence: 'high',
+      rememberMerchant: input.rememberMerchant,
+    });
+  },
+};
+
+export const nhostForecastService: ForecastService = {
+  async createGoalForecast(_goalId: string): Promise<ForecastSnapshot> {
+    throw new Error('Forecasts are calculated on this device. There is no separate forecast service.');
+  },
+  async chooseBestModel(_subjectId: string) {
+    return 'simple-moving-average' as const;
+  },
+};
+
+export const nhostAppStateService: AppStateService = {
+  async currentUserId() {
+    return currentNhostUserId();
+  },
+  onAuthChange(callback) {
+    callback(currentNhostUserId());
+    return onNhostUser(callback);
+  },
+  async load() {
+    const data = await graphql<{ user_app_state: { state: unknown; updated_at: string }[] }>(
+      `query State { user_app_state(limit: 1) { state updated_at } }`
+    );
+    const row = data.user_app_state[0];
+    return row ? { state: row.state, updatedAt: row.updated_at } : null;
+  },
+  async save(state) {
+    const data = await graphql<{ insert_user_app_state_one: { updated_at: string } }>(
+      `mutation Save($state: jsonb!) {
+        insert_user_app_state_one(
+          object: { state: $state }
+          on_conflict: { constraint: user_app_state_pkey, update_columns: [state] }
+        ) { updated_at }
+      }`,
+      { state }
+    );
+    return data.insert_user_app_state_one.updated_at;
+  },
+};

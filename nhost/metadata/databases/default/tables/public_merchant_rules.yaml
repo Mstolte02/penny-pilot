@@ -1,0 +1,57 @@
+table:
+  name: merchant_rules
+  schema: public
+select_permissions:
+  - role: user
+    permission:
+      columns:
+        - id
+        - user_id
+        - normalized_merchant
+        - category_id
+        - subcategory_id
+        - confidence
+        - times_applied
+        - last_applied_at
+        - created_at
+        - updated_at
+      filter:
+        user_id:
+          _eq: X-Hasura-User-Id
+insert_permissions:
+  - role: user
+    permission:
+      check: {}
+      columns:
+        - id
+        - normalized_merchant
+        - category_id
+        - subcategory_id
+        - confidence
+        - times_applied
+        - last_applied_at
+        - created_at
+        - updated_at
+      set:
+        user_id: X-Hasura-User-Id
+update_permissions:
+  - role: user
+    permission:
+      columns:
+        - normalized_merchant
+        - category_id
+        - subcategory_id
+        - confidence
+        - times_applied
+        - last_applied_at
+        - updated_at
+      filter:
+        user_id:
+          _eq: X-Hasura-User-Id
+      check: null
+delete_permissions:
+  - role: user
+    permission:
+      filter:
+        user_id:
+          _eq: X-Hasura-User-Id

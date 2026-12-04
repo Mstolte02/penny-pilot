@@ -252,8 +252,10 @@ function fuzzyReviewScore(base: StoredTransaction, candidate: StoredTransaction)
 }
 
 function isLocalReviewNeeded(transaction: StoredTransaction) {
+  if (transaction.source === 'sample') return false;
+  // Keyword guesses stay here until the user confirms the merchant.
+  if (transaction.needsReview) return true;
   return (
-    transaction.source !== 'sample' &&
     transaction.type === 'expense' &&
     (!transaction.category || transaction.category === 'Uncategorized')
   );
@@ -435,6 +437,7 @@ export default function TransactionsScreen() {
         subcategory: isTransfer ? 'Transfers' : null,
         type: isTransfer ? 'transfer' : isExpense ? 'expense' : 'income',
         source: 'manual',
+        needsReview: false,
       };
       if (editor.id) {
         updateTransaction(editor.id, next);
@@ -561,6 +564,7 @@ export default function TransactionsScreen() {
     updateTransaction(transaction.id, {
       category,
       subcategory,
+      needsReview: false,
       type: category === 'Transfers' ? 'transfer' : transaction.type,
     });
 
@@ -579,6 +583,7 @@ export default function TransactionsScreen() {
       updateTransaction(id, {
         category: reviewed.category,
         subcategory: reviewed.subcategory,
+        needsReview: false,
         type: reviewed.category === 'Transfers' ? 'transfer' : 'expense',
       });
     }

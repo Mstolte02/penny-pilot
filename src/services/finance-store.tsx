@@ -25,6 +25,7 @@ import {
 import { env } from '@/config/env';
 import { appStateService, authService, bankSyncService } from '@/services';
 import { buildBankTransactions, type CategorySource } from '@/services/bank-feed';
+import { guessFromRules } from '@/services/category-rules';
 
 /**
  * Local persistence for everything the user touches. Backed by AsyncStorage today
@@ -43,6 +44,11 @@ export type StoredTransaction = MobileTransaction & {
   categorySource?: CategorySource;
   /** Bank rows only: the charge has not posted yet. */
   pending?: boolean;
+  /**
+   * Keyword guesses and uncategorized imports stay on the radar until the user
+   * confirms them. Absent on older saved rows, which fall back to the category.
+   */
+  needsReview?: boolean;
 };
 
 export type BankSyncState = {
@@ -366,68 +372,6 @@ function normalizeMerchantKey(item: string) {
     .trim();
 }
 
-const categoryRules: {
-  pattern: RegExp;
-  category: string;
-  subcategory: string | null;
-}[] = [
-  {
-    pattern: /\b(payroll|salary|direct deposit|ach credit|deposit)\b/i,
-    category: 'Income',
-    subcategory: null,
-  },
-  {
-    pattern: /\b(aldi|kroger|meijer|walmart|costco|sam'?s club|grocery)\b/i,
-    category: 'Food',
-    subcategory: 'Groceries',
-  },
-  {
-    pattern: /\b(wendy|mcdonald|pizza|restaurant|pancake|texas roadhouse|china wok|tst\*)\b/i,
-    category: 'Food',
-    subcategory: 'Dining Out',
-  },
-  {
-    pattern: /\b(vending|365 market|coffee|snack)\b/i,
-    category: 'Food',
-    subcategory: 'Snacks',
-  },
-  {
-    pattern: /\b(shell|speedway|bp|caseys|family express|gas|fuel)\b/i,
-    category: 'Essentials',
-    subcategory: 'Transportation: Gas',
-  },
-  {
-    pattern: /\b(progressive|auto insurance|insurance)\b/i,
-    category: 'Essentials',
-    subcategory: 'Auto Insurance',
-  },
-  {
-    pattern: /\b(discover|student loan|loan payment|e-payment)\b/i,
-    category: 'Debt',
-    subcategory: 'Personal Loans',
-  },
-  {
-    pattern: /\b(roku|netflix|hulu|spotify|apple\.com\/bill|apple com bill|fandango)\b/i,
-    category: 'Subscriptions & Fun',
-    subcategory: 'Streaming',
-  },
-  {
-    pattern: /\b(openai|chatgpt|vercel|squarespace|domain|cloud storage|icloud|google storage)\b/i,
-    category: 'Subscriptions & Fun',
-    subcategory: 'Software',
-  },
-  {
-    pattern: /\b(amazon|target|household)\b/i,
-    category: 'Daily Living',
-    subcategory: 'Household Consumables',
-  },
-  {
-    pattern: /\b(zelle|sofi|acct xfer|online transfer|quickpay|apple cash|cash app|venmo|paypal|savings|investment)\b/i,
-    category: 'Transfers',
-    subcategory: 'Transfers',
-  },
-];
-
 /**
  * What the user filed this merchant under before. Only human decisions count: imported,
  * manual, or bank rows the user categorized. Auto-categorized bank rows are skipped so a
@@ -439,6 +383,7 @@ function choiceForMerchant(transactions: StoredTransaction[], merchant: string) 
   const counts = new Map<string, { category: string; subcategory: string | null; count: number }>();
   for (const transaction of transactions) {
     if (transaction.type !== 'expense' || transaction.source === 'sample') continue;
+    if (transaction.needsReview) continue;
     if (!transaction.category || transaction.category === 'Uncategorized') continue;
     if (transaction.source === 'bank' && transaction.categorySource !== 'user') continue;
     if (normalizeMerchantKey(transaction.item) !== key) continue;
@@ -453,10 +398,6 @@ function choiceForMerchant(transactions: StoredTransaction[], merchant: string) 
   }
   const best = Array.from(counts.values()).sort((a, b) => b.count - a.count)[0];
   return best ? { category: best.category, subcategory: best.subcategory } : null;
-}
-
-function guessFromRules(item: string) {
-  return categoryRules.find((rule) => rule.pattern.test(item)) ?? null;
 }
 
 type FinanceStore = {
@@ -479,8 +420,13 @@ type FinanceStore = {
   setCancelFlags: (updater: Updater<Record<string, boolean>>) => void;
   setTransactionEdits: (updater: Updater<Record<string, FeedTransactionPatch>>) => void;
   markReviewResolved: (id: string) => void;
-  /** Best guess for an imported/manual item based on spending history. */
-  guessCategory: (item: string) => { category: string; subcategory: string | null } | null;
+  /**
+   * Best category for an imported row. `confirmed` is true only when it comes from a
+   * category the user already chose for this merchant. Keyword guesses are not confirmed.
+   */
+  guessCategory: (
+    item: string
+  ) => { category: string; subcategory: string | null; confirmed: boolean } | null;
   /** Connected banks: sync state, and a manual "Sync now". */
   bankSync: BankSyncState;
   refreshBank: (options?: { sync?: boolean; fillEmptyLines?: boolean }) => Promise<void>;
@@ -954,7 +900,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
         if (!normalized) return null;
         const counts = new Map<string, { category: string; subcategory: string | null; count: number }>();
         for (const transaction of transactions) {
-          if (transaction.type !== 'expense') continue;
+          if (transaction.type !== 'expense' || transaction.needsReview) continue;
           const transactionKey = normalizeMerchantKey(transaction.item);
           if (
             transaction.item.trim().toLowerCase() !== normalized &&
@@ -975,10 +921,10 @@ export function FinanceProvider({ children }: PropsWithChildren) {
           counts.set(key, entry);
         }
         const best = Array.from(counts.values()).sort((a, b) => b.count - a.count)[0];
-        if (best) return { category: best.category, subcategory: best.subcategory };
+        if (best) return { category: best.category, subcategory: best.subcategory, confirmed: true };
 
         const rule = guessFromRules(item);
-        return rule ? { category: rule.category, subcategory: rule.subcategory } : null;
+        return rule ? { category: rule.category, subcategory: rule.subcategory, confirmed: false } : null;
       },
     };
   }, [

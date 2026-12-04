@@ -1,3 +1,4 @@
+import { jwtVerifyOptions } from './http';
 import { encryptAccessToken, decryptAccessToken, shouldYield, accountKind } from './plaid';
 
 describe('Plaid token encryption', () => {
@@ -24,6 +25,22 @@ describe('sync time budget', () => {
     expect(shouldYield(1_000, true, 1_000 + 6_999)).toBe(false);
     expect(shouldYield(1_000, true, 1_000 + 7_000)).toBe(true);
     expect(shouldYield(1_000, false, 1_000 + 9_000)).toBe(false);
+  });
+});
+
+describe('RS256 function auth', () => {
+  test('uses the public PEM and refuses any other algorithm', () => {
+    expect(
+      jwtVerifyOptions(
+        JSON.stringify({
+          type: 'RS256',
+          key: '-----BEGIN PUBLIC KEY-----\\nABC\\n-----END PUBLIC KEY-----',
+        })
+      )
+    ).toEqual({
+      key: '-----BEGIN PUBLIC KEY-----\nABC\n-----END PUBLIC KEY-----',
+      algorithms: ['RS256'],
+    });
   });
 });
 

@@ -99,8 +99,22 @@ export function formatMoney(value: number, maximumFractionDigits = 0) {
   return value.toLocaleString('en-US', {
     style: 'currency',
     currency: 'USD',
+    minimumFractionDigits: maximumFractionDigits,
     maximumFractionDigits,
   });
+}
+
+/** Credit cards and loans reduce net worth. Other accounts add their balance. */
+export function netWorthFromAccounts(
+  accounts: { kind: string; currentBalance: number | null; hidden?: boolean }[]
+): number | null {
+  const visible = accounts.filter((account) => !account.hidden && account.currentBalance != null);
+  if (visible.length === 0) return null;
+  return visible.reduce((sum, account) => {
+    const balance = account.currentBalance ?? 0;
+    if (account.kind === 'credit' || account.kind === 'loan') return sum - Math.abs(balance);
+    return sum + balance;
+  }, 0);
 }
 
 /** Today as YYYY-MM-DD on the phone's own clock. toISOString() is UTC, so a US evening was "tomorrow". */

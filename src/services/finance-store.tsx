@@ -13,6 +13,7 @@ import { router } from 'expo-router';
 import { Alert, AppState, Platform } from 'react-native';
 
 import { BUDGET_STYLE_KEY, SETUP_COMPLETE_KEY, WIZARD_STATE_KEY } from '@/constants/penny-voice';
+import type { BankAccount } from '@/domain/finance';
 import { mobileBudgetPlan } from '@/data/personal-finance-template';
 import {
   avgForecast,
@@ -335,8 +336,13 @@ async function hasUserData(collections: Collections) {
 
 /** This phone has its own plan and the account has another. Only the user can choose. */
 function askRestoreOrKeep(savedAt: string): Promise<'restore' | 'push'> {
-  if (Platform.OS === 'web') return Promise.resolve('push');
   const when = new Date(savedAt).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.confirm === 'function') {
+    const useSaved = window.confirm(
+      `Your account has a plan saved on ${when}. This browser has a different one.\n\nOK keeps the saved plan. Cancel replaces it with this browser's plan.`
+    );
+    return Promise.resolve(useSaved ? 'restore' : 'push');
+  }
   return new Promise((resolve) => {
     Alert.alert(
       'Use your saved plan?',
@@ -429,6 +435,8 @@ type FinanceStore = {
   ) => { category: string; subcategory: string | null; confirmed: boolean } | null;
   /** Connected banks: sync state, and a manual "Sync now". */
   bankSync: BankSyncState;
+  /** Balances from the last successful bank read. Empty until a bank is linked. */
+  bankAccounts: BankAccount[];
   refreshBank: (options?: { sync?: boolean; fillEmptyLines?: boolean }) => Promise<void>;
   /** Saves to the account, signs out, and clears this user's data from the phone. */
   signOutAndClear: (options?: { skipSave?: boolean }) => Promise<void>;
@@ -455,6 +463,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     lastSyncedAt: null,
     message: null,
   });
+  const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
   // The bank merge runs async, so it reads the latest plan from a ref, not a stale closure.
   const planLinesRef = useRef<PlanLine[]>([]);
   planLinesRef.current = planLines;
@@ -468,6 +477,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     try {
       const user = await authService.getCurrentUser().catch(() => null);
       if (!user) {
+        setBankAccounts([]);
         setBankSync((previous) => ({ ...previous, status: 'signed-out', message: null }));
         return;
       }
@@ -481,7 +491,11 @@ export function FinanceProvider({ children }: PropsWithChildren) {
           syncNote = error instanceof Error ? error.message : 'Could not reach your bank just now.';
         }
       }
-      const rows = await bankSyncService.listBankFeed();
+      const [rows, accounts] = await Promise.all([
+        bankSyncService.listBankFeed(),
+        bankSyncService.listAccounts().catch(() => [] as BankAccount[]),
+      ]);
+      setBankAccounts(accounts);
       const previous = transactionsRef.current;
       const merchantChoice = (merchant: string) => choiceForMerchant(previous, merchant);
       const bankRows = buildBankTransactions(rows, previous, planLinesRef.current, merchantChoice);
@@ -640,7 +654,12 @@ export function FinanceProvider({ children }: PropsWithChildren) {
           choice = 'restore';
         } else if (owner === userId) {
           // This phone has saved for this user before: the newer copy wins.
-          choice = !localSavedAt || remote.updatedAt > localSavedAt ? 'restore' : 'push';
+          const remoteIsNewer = !localSavedAt || remote.updatedAt > localSavedAt;
+          choice = remoteIsNewer ? 'restore' : 'push';
+          // On the web, replacing the account's plan is a confirm, not a silent overwrite.
+          if (choice === 'push' && Platform.OS === 'web') {
+            choice = await askRestoreOrKeep(remote.updatedAt);
+          }
         } else {
           choice = await askRestoreOrKeep(remote.updatedAt);
         }
@@ -891,6 +910,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
         setResolvedReviewIdsState([]);
       },
       bankSync,
+      bankAccounts,
       signOutAndClear,
       clearLocal,
       refreshBank,
@@ -938,6 +958,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     transactionEdits,
     resolvedReviewIds,
     bankSync,
+    bankAccounts,
     refreshBank,
     signOutAndClear,
     clearLocal,

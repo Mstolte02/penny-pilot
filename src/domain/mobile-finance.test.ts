@@ -1,6 +1,7 @@
 import {
   forecastMonths,
   monthlyMortgagePayment,
+  netWorthFromAccounts,
   safeToSpendToday,
   type BudgetPlan,
   type MobileTransaction,
@@ -71,6 +72,21 @@ describe('forecast months', () => {
       expense('2026-06-02', 10, 'Food', 'Groceries'),
     ];
     expect(forecastMonths(transactions, new Date(2026, 5, 15))).toEqual(['2026-02', '2026-03']);
+  });
+});
+
+describe('synced account balances', () => {
+  test('adds deposits and subtracts credit cards and loans', () => {
+    expect(
+      netWorthFromAccounts([
+        { kind: 'checking', currentBalance: 1500.25, hidden: false },
+        { kind: 'savings', currentBalance: 800, hidden: false },
+        { kind: 'credit', currentBalance: 200.1, hidden: false },
+        { kind: 'loan', currentBalance: 100, hidden: false },
+        { kind: 'checking', currentBalance: 9999, hidden: true },
+      ])
+    ).toBeCloseTo(2000.15);
+    expect(netWorthFromAccounts([])).toBeNull();
   });
 });
 

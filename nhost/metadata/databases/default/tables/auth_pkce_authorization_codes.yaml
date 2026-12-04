@@ -1,0 +1,42 @@
+table:
+  name: pkce_authorization_codes
+  schema: auth
+configuration:
+  column_config:
+    code_challenge:
+      custom_name: codeChallenge
+    code_hash:
+      custom_name: codeHash
+    created_at:
+      custom_name: createdAt
+    expires_at:
+      custom_name: expiresAt
+    id:
+      custom_name: id
+    redirect_to:
+      custom_name: redirectTo
+    user_id:
+      custom_name: userId
+  custom_column_names:
+    code_challenge: codeChallenge
+    code_hash: codeHash
+    created_at: createdAt
+    expires_at: expiresAt
+    id: id
+    redirect_to: redirectTo
+    user_id: userId
+  custom_name: authPkceAuthorizationCodes
+  custom_root_fields:
+    delete: deleteAuthPkceAuthorizationCodes
+    delete_by_pk: deleteAuthPkceAuthorizationCode
+    insert: insertAuthPkceAuthorizationCodes
+    insert_one: insertAuthPkceAuthorizationCode
+    select: authPkceAuthorizationCodes
+    select_aggregate: authPkceAuthorizationCodesAggregate
+    select_by_pk: authPkceAuthorizationCode
+    update: updateAuthPkceAuthorizationCodes
+    update_by_pk: updateAuthPkceAuthorizationCode
+object_relationships:
+  - name: user
+    using:
+      foreign_key_constraint_on: user_id

@@ -3,11 +3,13 @@ import {
   accountKind,
   decryptAccessToken,
   normalizeMerchant,
+  PENDING_REMOVAL_CURSOR,
   PlaidError,
   plaidFetch,
   RELOGIN_ERROR_CODES,
+  removePlaidItem,
 } from '../_shared/plaid.ts';
-import { getAuthenticatedClient } from '../_shared/supabase.ts';
+import { getAuthenticatedClient, getServiceRoleClient } from '../_shared/supabase.ts';
 
 type PlaidAccount = {
   account_id: string;
@@ -69,7 +71,24 @@ function isTransfer(transaction: PlaidTransaction) {
 }
 
 // deno-lint-ignore no-explicit-any
-async function syncItem(client: any, userId: string, plaidItem: Record<string, any>): Promise<Counts> {
+async function syncItem(
+  client: any,
+  admin: any,
+  userId: string,
+  plaidItem: Record<string, any>
+): Promise<Counts> {
+  // An extra link we could not revoke at connect time. Never import it; try again to remove it.
+  if (plaidItem.cursor === PENDING_REMOVAL_CURSOR) {
+    await removePlaidItem(plaidItem.access_token_ciphertext);
+    const { error: deleteError } = await admin
+      .from('plaid_items')
+      .delete()
+      .eq('id', plaidItem.id)
+      .eq('user_id', userId);
+    if (deleteError) throw deleteError;
+    return { added: 0, modified: 0, removed: 0 };
+  }
+
   const accessToken = await decryptAccessToken(plaidItem.access_token_ciphertext);
   let cursor = plaidItem.cursor as string | null;
   let hasMore = true;
@@ -166,7 +185,7 @@ async function syncItem(client: any, userId: string, plaidItem: Record<string, a
     counts.removed += sync.removed.length;
   }
 
-  const { error: updateError } = await client
+  const { error: updateError } = await admin
     .from('plaid_items')
     .update({
       cursor,
@@ -187,11 +206,12 @@ Deno.serve(async (req) => {
 
   try {
     const { client, user } = await getAuthenticatedClient(req);
+    const admin = getServiceRoleClient();
     const body = await req.json().catch(() => ({}));
     const institutionId = typeof body?.institutionId === 'string' ? body.institutionId : null;
 
     // One bank (right after connecting) or every bank this user has (app open / Sync now).
-    let query = client.from('plaid_items').select('*').eq('user_id', user.id);
+    let query = admin.from('plaid_items').select('*').eq('user_id', user.id);
     if (institutionId) query = query.eq('id', institutionId);
     const { data: items, error: itemError } = await query;
     if (itemError) throw itemError;
@@ -203,7 +223,7 @@ Deno.serve(async (req) => {
     const failures: string[] = [];
     for (const item of items ?? []) {
       try {
-        const counts = await syncItem(client, user.id, item);
+        const counts = await syncItem(client, admin, user.id, item);
         total.added += counts.added;
         total.modified += counts.modified;
         total.removed += counts.removed;
@@ -217,7 +237,7 @@ Deno.serve(async (req) => {
             ? `${bank} needs you to sign in again. Tap Reconnect under Bank Accounts.`
             : `${bank}: ${error instanceof Error ? error.message : 'sync failed'}`
         );
-        await client
+        await admin
           .from('plaid_items')
           .update({ status: relogin ? 'needs-reconnect' : 'error', updated_at: new Date().toISOString() })
           .eq('id', item.id)

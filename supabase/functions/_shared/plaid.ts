@@ -39,6 +39,12 @@ export const RELOGIN_ERROR_CODES = new Set([
 /** Plaid has already forgotten this item, so removing it again is a success. */
 export const ITEM_GONE_ERROR_CODES = new Set(['ITEM_NOT_FOUND', 'INVALID_ACCESS_TOKEN']);
 
+/**
+ * Cursor value for an extra link whose token we had to keep because /item/remove failed.
+ * Sync tries to revoke these and never imports their transactions.
+ */
+export const PENDING_REMOVAL_CURSOR = 'pending-removal';
+
 function getPlaidCredentials() {
   const clientId = Deno.env.get('PLAID_CLIENT_ID');
   const secret = Deno.env.get('PLAID_SECRET');
@@ -120,9 +126,8 @@ export async function decryptAccessToken(value: string) {
   return new TextDecoder().decode(plaintext);
 }
 
-/** Revokes an item at Plaid. Throws if Plaid still holds it, so callers never drop a live token. */
-export async function removePlaidItem(accessTokenCiphertext: string) {
-  const accessToken = await decryptAccessToken(accessTokenCiphertext);
+/** Revokes a plaintext access token. Throws if Plaid still holds it. */
+export async function removeAccessToken(accessToken: string) {
   // Two tries: the second covers a passing timeout.
   for (let attempt = 1; ; attempt += 1) {
     try {
@@ -133,6 +138,12 @@ export async function removePlaidItem(accessTokenCiphertext: string) {
       if (attempt >= 2) throw error;
     }
   }
+}
+
+/** Revokes an item at Plaid. Throws if Plaid still holds it, so callers never drop a live token. */
+export async function removePlaidItem(accessTokenCiphertext: string) {
+  const accessToken = await decryptAccessToken(accessTokenCiphertext);
+  await removeAccessToken(accessToken);
 }
 
 export function accountKind(type?: string, subtype?: string) {

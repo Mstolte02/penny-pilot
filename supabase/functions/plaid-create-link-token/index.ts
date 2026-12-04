@@ -1,6 +1,6 @@
 import { handleOptions, jsonResponse } from '../_shared/cors.ts';
 import { decryptAccessToken, plaidFetch } from '../_shared/plaid.ts';
-import { getAuthenticatedClient } from '../_shared/supabase.ts';
+import { getAuthenticatedClient, getServiceRoleClient } from '../_shared/supabase.ts';
 
 /** A year of history makes the first plan's averages much steadier than Plaid's 90-day default. */
 const DAYS_REQUESTED = 365;
@@ -10,7 +10,8 @@ Deno.serve(async (req) => {
   if (options) return options;
 
   try {
-    const { client, user } = await getAuthenticatedClient(req);
+    const { user } = await getAuthenticatedClient(req);
+    const admin = getServiceRoleClient();
     const body = await req.json().catch(() => ({}));
     const itemId = typeof body?.itemId === 'string' ? body.itemId : null;
     const platform = body?.platform === 'android' ? 'android' : 'ios';
@@ -23,7 +24,7 @@ Deno.serve(async (req) => {
     // connection, so no new item and no duplicate transactions.
     let accessToken: string | null = null;
     if (itemId) {
-      const { data: item, error } = await client
+      const { data: item, error } = await admin
         .from('plaid_items')
         .select('access_token_ciphertext')
         .eq('id', itemId)

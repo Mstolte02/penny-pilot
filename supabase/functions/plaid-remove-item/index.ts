@@ -1,6 +1,6 @@
 import { handleOptions, jsonResponse } from '../_shared/cors.ts';
 import { removePlaidItem } from '../_shared/plaid.ts';
-import { getAuthenticatedClient } from '../_shared/supabase.ts';
+import { getAuthenticatedClient, getServiceRoleClient } from '../_shared/supabase.ts';
 
 // Disconnects one bank. The item is revoked at Plaid first; only then is the row deleted,
 // which cascades to its accounts and transactions. If Plaid cannot be reached, nothing is
@@ -11,12 +11,13 @@ Deno.serve(async (req) => {
   if (options) return options;
 
   try {
-    const { client, user } = await getAuthenticatedClient(req);
+    const { user } = await getAuthenticatedClient(req);
+    const admin = getServiceRoleClient();
     const body = await req.json().catch(() => ({}));
     const itemId = typeof body?.itemId === 'string' ? body.itemId : null;
     if (!itemId) throw new Error('Missing bank connection id.');
 
-    const { data: item, error } = await client
+    const { data: item, error } = await admin
       .from('plaid_items')
       .select('id, access_token_ciphertext')
       .eq('id', itemId)
@@ -25,9 +26,11 @@ Deno.serve(async (req) => {
     if (error) throw error;
     if (!item) throw new Error('That bank connection was not found.');
 
+    // The row stays until Plaid accepts the revoke. A failed remove leaves the token
+    // here so a later attempt can still end the connection.
     await removePlaidItem(item.access_token_ciphertext);
 
-    const { error: deleteError } = await client
+    const { error: deleteError } = await admin
       .from('plaid_items')
       .delete()
       .eq('id', item.id)

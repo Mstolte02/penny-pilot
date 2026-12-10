@@ -10,6 +10,8 @@ import type { PlanLine, StoredTransaction } from '@/services/finance-store';
  *   3. what the user picked before for the same merchant,
  *   4. Plaid's personal finance category, mapped onto a budget line by name,
  *   5. otherwise "Uncategorized", which puts it on the review radar.
+ * A Plaid category guess stays on that radar until the person confirms it, the same
+ * way a CSV keyword guess does. Transfers and income do not.
  * Transfers between the user's own accounts and card payments never count as spending.
  * Person-to-person payments and ATM cash skip steps 2 to 4 and always go on the radar.
  * Money back under a spending category is a refund and lowers that category's spend.
@@ -196,6 +198,19 @@ export function isTransferRow(row: BankFeedRow) {
   );
 }
 
+/**
+ * Phone review radar for a bank row. Matches CSV imports: an automatic expense
+ * guess (or no category) waits for a confirmation. A category the person already
+ * chose, including one remembered for this merchant, does not.
+ */
+export function bankRowNeedsReview(
+  type: 'income' | 'expense' | 'transfer',
+  categorySource: CategorySource
+): boolean {
+  if (type !== 'expense') return false;
+  return categorySource === 'plaid' || categorySource === 'none';
+}
+
 /** Money in that is real income. Money in under a spending category is a refund. */
 function isIncomeRow(row: BankFeedRow) {
   if (row.kind !== 'income') return false;
@@ -278,6 +293,7 @@ export function buildBankTransactions(
       type,
       source: 'bank' as const,
       categorySource,
+      needsReview: bankRowNeedsReview(type, categorySource),
       pending: row.pending || undefined,
     };
   });

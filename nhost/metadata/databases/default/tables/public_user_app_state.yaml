@@ -8,6 +8,7 @@ select_permissions:
         - user_id
         - state
         - updated_at
+        - version
       filter:
         user_id:
           _eq: X-Hasura-User-Id

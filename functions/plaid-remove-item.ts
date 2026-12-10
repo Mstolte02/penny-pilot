@@ -1,15 +1,15 @@
 import type { Request, Response } from 'express';
 
 import { adminGraphql } from './_shared/graphql';
-import { fail, handleOptions, json, requireUser } from './_shared/http';
+import { fail, guardRequest, HttpError, json, requireUser } from './_shared/http';
 import { removePlaidItem } from './_shared/plaid';
 
 export default async function plaidRemoveItem(req: Request, res: Response) {
-  if (handleOptions(req, res)) return;
+  if (guardRequest(req, res)) return;
   try {
     const user = requireUser(req);
     const itemId = (req.body as { itemId?: unknown } | undefined)?.itemId;
-    if (!itemId || typeof itemId !== 'string') throw new Error('Missing bank connection id.');
+    if (!itemId || typeof itemId !== 'string') throw new HttpError(400, 'Missing bank connection id.');
     const data = await adminGraphql<{ plaid_items: { id: string; access_token_ciphertext: string }[] }>(
       `query Item($id: uuid!, $userId: uuid!) {
         plaid_items(where: {id: {_eq: $id}, user_id: {_eq: $userId}}, limit: 1) { id access_token_ciphertext }
@@ -17,7 +17,7 @@ export default async function plaidRemoveItem(req: Request, res: Response) {
       { id: itemId, userId: user.id }
     );
     const item = data.plaid_items[0];
-    if (!item) throw new Error('That bank connection was not found.');
+    if (!item) throw new HttpError(404, 'That bank connection was not found.');
     await removePlaidItem(item.access_token_ciphertext);
     await adminGraphql(
       `mutation Drop($id: uuid!, $userId: uuid!) {

@@ -1,13 +1,13 @@
 import type { Request, Response } from 'express';
 
 import { adminGraphql } from './_shared/graphql';
-import { fail, handleOptions, json, requireUser } from './_shared/http';
+import { fail, guardRequest, HttpError, json, requireUser } from './_shared/http';
 import { decryptAccessToken, plaidFetch } from './_shared/plaid';
 
 const DAYS_REQUESTED = 365;
 
 export default async function plaidCreateLinkToken(req: Request, res: Response) {
-  if (handleOptions(req, res)) return;
+  if (guardRequest(req, res)) return;
   try {
     const user = requireUser(req);
     const body = (req.body ?? {}) as { itemId?: string | null; platform?: string };
@@ -31,7 +31,7 @@ export default async function plaidCreateLinkToken(req: Request, res: Response) 
         { id: itemId, userId: user.id }
       );
       const item = data.plaid_items[0];
-      if (!item) throw new Error('That bank connection was not found.');
+      if (!item) throw new HttpError(404, 'That bank connection was not found.');
       accessToken = await decryptAccessToken(item.access_token_ciphertext);
     }
 

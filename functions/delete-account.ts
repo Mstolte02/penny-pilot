@@ -1,11 +1,11 @@
 import type { Request, Response } from 'express';
 
 import { adminGraphql } from './_shared/graphql';
-import { fail, handleOptions, json, requireUser } from './_shared/http';
+import { fail, guardRequest, HttpError, json, requireUser } from './_shared/http';
 import { removePlaidItem } from './_shared/plaid';
 
 export default async function deleteAccount(req: Request, res: Response) {
-  if (handleOptions(req, res)) return;
+  if (guardRequest(req, res)) return;
   try {
     const user = requireUser(req);
     const items = await adminGraphql<{
@@ -21,8 +21,10 @@ export default async function deleteAccount(req: Request, res: Response) {
         await removePlaidItem(item.access_token_ciphertext);
       } catch (error) {
         console.error('Plaid item revoke failed during account deletion', error);
-        throw new Error(
-          `Could not disconnect ${item.institution_name ?? 'one of your banks'} just now, so nothing was deleted. Try again in a minute.`
+        throw new HttpError(
+          500,
+          `Could not disconnect ${item.institution_name ?? 'one of your banks'} just now, so nothing was deleted. Try again in a minute.`,
+          true
         );
       }
     }
@@ -31,7 +33,7 @@ export default async function deleteAccount(req: Request, res: Response) {
       `mutation DeleteUser($id: uuid!) { deleteUser(id: $id) { id } }`,
       { id: user.id }
     );
-    if (!deleted.deleteUser) throw new Error('Could not delete your account.');
+    if (!deleted.deleteUser) throw new HttpError(500, 'Could not delete your account.');
     json(res, { deleted: true });
   } catch (error) {
     fail(res, error, 'Could not delete your account.');

@@ -103,7 +103,13 @@ export interface AppStateService {
   currentUserId(): Promise<string | null>;
   /** Calls back with the user id on every sign-in and sign-out. Returns an unsubscribe. */
   onAuthChange(callback: (userId: string | null) => void): () => void;
-  load(): Promise<{ state: unknown; updatedAt: string } | null>;
-  /** Saves the snapshot and returns the server's timestamp for it. */
-  save(state: unknown): Promise<string>;
+  load(): Promise<{ state: unknown; updatedAt: string; version: number } | null>;
+  /**
+   * Saves the snapshot only when `expectedVersion` is still the server row.
+   * Pass null to insert the first snapshot. A conflict returns the row that won.
+   */
+  save(state: unknown, expectedVersion: number | null): Promise<
+    | { status: 'saved'; updatedAt: string; version: number }
+    | { status: 'conflict'; state: unknown; updatedAt: string; version: number }
+  >;
 }

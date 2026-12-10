@@ -64,10 +64,11 @@ The consent version `2026-07-19` is a Hasura column preset in `nhost/metadata/da
 
 `nhost.toml` sets the client URL to `https://penny-pilot.net` and allows:
 
-- `https://penny-pilot.net`
-- `https://*.vercel.app`
-- `http://localhost:8081`
+- `https://penny-pilot.net` and `https://penny-pilot.net/auth/callback`
+- `http://localhost:8081` and `http://127.0.0.1:8081` (and those origins' `/auth/callback`)
 - `pennypilot://auth/callback`
+
+`https://*.vercel.app` is not allowed. Preview deployments are not an auth redirect target. Hasura CORS uses the same web origins. Requests with no `Origin` header (the native app) are still served. Nhost Functions echo only an allowlisted `Origin` and answer other browser origins with 403.
 
 Replace `<subdomain>` below with the real subdomain. Region is `us-east-1`.
 
@@ -92,7 +93,7 @@ The app then sends the user back to `pennypilot://auth/callback` on a phone, or 
 
 ## 5. Vercel and EAS env vars
 
-Vercel **Production** (and EAS preview/production) must have:
+Vercel **Production** and EAS **development**, **preview**, and **production** must have:
 
 | Name | Value |
 | --- | --- |
@@ -100,7 +101,14 @@ Vercel **Production** (and EAS preview/production) must have:
 | `EXPO_PUBLIC_NHOST_SUBDOMAIN` | the subdomain from step 1 |
 | `EXPO_PUBLIC_NHOST_REGION` | `us-east-1` |
 
-`scripts/check-build-env.js` fails the production web build and EAS preview/production builds when any of those are missing. There is no anon key. The GraphQL API is authorized by the user's JWT.
+`eas.json` sets `EXPO_PUBLIC_DATA_SOURCE=nhost` on the development, development-device, preview, and production profiles, and selects the matching EAS environment (`development`, `preview`, or `production`). Do not commit the subdomain or region. Create them as plaintext EAS environment variables:
+
+```bash
+eas env:create --environment development --name EXPO_PUBLIC_NHOST_SUBDOMAIN --value <subdomain> --visibility plaintext
+eas env:create --environment development --name EXPO_PUBLIC_NHOST_REGION --value us-east-1 --visibility plaintext
+```
+
+Repeat for `preview` and `production` if those are not set yet. `scripts/check-build-env.js` fails a development, preview, production, or Vercel production build when any of the three values are missing. There is no anon key. The GraphQL API is authorized by the user's JWT.
 
 ## 6. Deploy Functions
 

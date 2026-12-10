@@ -316,6 +316,6 @@ export const mockAppStateService: AppStateService = {
     return null;
   },
   async save() {
-    return new Date().toISOString();
+    return { status: 'saved' as const, updatedAt: new Date().toISOString(), version: 1 };
   },
 };

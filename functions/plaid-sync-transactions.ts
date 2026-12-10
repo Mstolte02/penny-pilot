@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 
 import { adminGraphql } from './_shared/graphql';
-import { fail, handleOptions, json, requireUser } from './_shared/http';
+import { fail, guardRequest, HttpError, json, requireUser } from './_shared/http';
 import {
   accountKind,
   decryptAccessToken,
@@ -49,6 +49,33 @@ type Item = {
   access_token_ciphertext: string;
   cursor: string | null;
 };
+
+/**
+ * Server review flag written on a new Plaid row.
+ * Review runs on the phone, in the same radar as a CSV keyword guess
+ * (`buildBankTransactions` sets `needsReview`). This flag stays false so the
+ * server review cards do not show the same charge a second time.
+ * `clearServerReviewQueue` already empties that queue after each sync.
+ * Re-syncs omit `needs_review` from the conflict columns, so a row someone
+ * already marked reviewed on the server stays reviewed.
+ */
+export const SYNCED_ROW_NEEDS_REVIEW = false;
+
+/** Columns a later sync may refresh. Review and category choices are not in this list. */
+export const TRANSACTION_UPDATE_COLUMNS = [
+  'account_id',
+  'date',
+  'merchant_name',
+  'normalized_merchant',
+  'original_description',
+  'amount',
+  'kind',
+  'pending',
+  'excluded_from_budget',
+  'plaid_category',
+  'raw_provider_payload',
+  'updated_at',
+] as const;
 
 const TRANSFER_DETAILED = new Set([
   'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT',
@@ -166,7 +193,7 @@ async function syncItem(userId: string, item: Item, startedAt: number): Promise<
           amount: Math.abs(transaction.amount),
           kind: transaction.amount < 0 ? 'income' : 'expense',
           category_confidence: 'none',
-          needs_review: false,
+          needs_review: SYNCED_ROW_NEEDS_REVIEW,
           pending: transaction.pending,
           excluded_from_budget: isTransfer(transaction),
           plaid_category: pfc ? [pfc.primary, pfc.detailed] : (transaction.category ?? []),
@@ -183,7 +210,7 @@ async function syncItem(userId: string, item: Item, startedAt: number): Promise<
             objects: $objects
             on_conflict: {
               constraint: transactions_user_id_provider_transaction_id_key
-              update_columns: [account_id, date, merchant_name, normalized_merchant, original_description, amount, kind, pending, excluded_from_budget, plaid_category, raw_provider_payload, updated_at]
+              update_columns: [${TRANSACTION_UPDATE_COLUMNS.join(', ')}]
             }
           ) { affected_rows }
         }`,
@@ -215,7 +242,7 @@ async function syncItem(userId: string, item: Item, startedAt: number): Promise<
 }
 
 export default async function plaidSyncTransactions(req: Request, res: Response) {
-  if (handleOptions(req, res)) return;
+  if (guardRequest(req, res)) return;
   const startedAt = Date.now();
   try {
     const user = requireUser(req);
@@ -233,7 +260,7 @@ export default async function plaidSyncTransactions(req: Request, res: Response)
       { userId: user.id, institutionId: typeof institutionId === 'string' ? institutionId : null }
     );
     if (typeof institutionId === 'string' && data.plaid_items.length === 0) {
-      throw new Error('That bank connection was not found.');
+      throw new HttpError(404, 'That bank connection was not found.');
     }
 
     const total: Counts = { added: 0, modified: 0, removed: 0, partial: false };
@@ -251,10 +278,11 @@ export default async function plaidSyncTransactions(req: Request, res: Response)
       } catch (error) {
         const relogin = error instanceof PlaidError && error.code !== null && RELOGIN_ERROR_CODES.has(error.code);
         const bank = item.institution_name ?? 'A bank';
+        console.error(error);
         failures.push(
           relogin
             ? `${bank} needs you to sign in again. Tap Reconnect under Bank Accounts.`
-            : `${bank}: ${error instanceof Error ? error.message : 'sync failed'}`
+            : `${bank} could not sync. Try again in a minute.`
         );
         await adminGraphql(
           `mutation Status($id: uuid!, $userId: uuid!, $status: String!, $at: timestamptz!) {
@@ -265,7 +293,8 @@ export default async function plaidSyncTransactions(req: Request, res: Response)
       }
     }
     if (failures.length > 0 && failures.length === data.plaid_items.length && !total.partial) {
-      throw new Error(failures.join(' '));
+      const reloginOnly = failures.every((message) => message.includes('sign in again'));
+      throw new HttpError(reloginOnly ? 400 : 500, failures.join(' '), true);
     }
     json(res, { ...total, failures });
   } catch (error) {

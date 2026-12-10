@@ -39,6 +39,7 @@ describe('bank feed mapping', () => {
       moneyOut: 42.5,
       moneyIn: 0,
       categorySource: 'plaid',
+      needsReview: true,
     });
   });
 
@@ -62,6 +63,7 @@ describe('bank feed mapping', () => {
     expect(transaction.moneyOut).toBe(-10);
     expect(transaction.moneyIn).toBe(0);
     expect(transaction.category).toBe('Food');
+    expect(transaction.needsReview).toBe(true);
   });
 
   test('an account transfer is not spending', () => {
@@ -83,6 +85,7 @@ describe('bank feed mapping', () => {
     );
     expect(transaction.type).toBe('transfer');
     expect(transaction.category).toBe('Transfers');
+    expect(transaction.needsReview).toBe(false);
   });
 
   test('a category the user already chose survives the next sync', () => {
@@ -105,6 +108,7 @@ describe('bank feed mapping', () => {
     expect(transaction.category).toBe('Fun');
     expect(transaction.subcategory).toBe('Treats');
     expect(transaction.categorySource).toBe('user');
+    expect(transaction.needsReview).toBe(false);
   });
 
   test('Venmo stays uncategorized so it can be reviewed', () => {
@@ -126,5 +130,17 @@ describe('bank feed mapping', () => {
     expect(transaction.type).toBe('expense');
     expect(transaction.category).toBe('Uncategorized');
     expect(transaction.categorySource).toBe('none');
+    expect(transaction.needsReview).toBe(true);
+  });
+
+  test('a merchant the user already filed does not go back on the radar', () => {
+    const [transaction] = buildBankTransactions(
+      [row({ id: 'h1', pfcPrimary: null, pfcDetailed: null, pfcConfidence: null })],
+      [],
+      [groceries],
+      () => ({ category: 'Food', subcategory: 'Groceries' })
+    );
+    expect(transaction.categorySource).toBe('history');
+    expect(transaction.needsReview).toBe(false);
   });
 });

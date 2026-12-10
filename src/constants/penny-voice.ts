@@ -16,16 +16,48 @@ export const WIZARD_STATE_KEY = 'penny:wizardState';
 export const affordVerdicts = {
   clear: {
     title: 'Clear for takeoff',
-    penny: 'Plenty of runway. This fits your flexible budget with room to spare.',
+    penny: 'This fits the flexible budget, and bills, goals, and runway still have room.',
   },
   caution: {
     title: 'Proceed with caution',
-    penny: 'It fits, but the rest of the month gets tight. Your call, captain.',
+    penny: 'It can fit, but the rest of the month gets tighter. Your call, captain.',
   },
   grounded: {
     title: 'Grounded',
-    penny: 'This would put you over plan. Try a goal transfer, or wait for next month.',
+    penny: 'This month can’t hold it without crowding bills, goals, or runway. Waiting keeps the plan intact.',
   },
+  spread: {
+    title: 'Spread it',
+    penny: 'One month is tight. A slice of free-to-live surplus can carry this while the retirement floor and runway stay on track.',
+  },
+} as const;
+
+/**
+ * Lifetime-utility labels. Warm and factual: the floor and runway come first,
+ * and nothing here nudges extra spending while those are still open.
+ */
+export const lifetimeCopy = {
+  flightPathTitle: 'Flight path',
+  flightPathBody:
+    'A few numbers so Penny can protect a retirement floor and keep the assumptions in the open. You can change these anytime.',
+  floorSecured: 'Floor secured',
+  floorOpen: 'Floor still open',
+  floorUnset: 'Floor not set',
+  freeToLive: 'Free to live',
+  freeToLiveSecured:
+    'Left after bills, the flexible budget, and your retirement floor. Yours for today, for cash on hand, or for goals.',
+  freeToLiveUnset:
+    'This is income minus the plan. Set a retirement % before treating it as extra spending money.',
+  freeToLiveOpen: 'The retirement floor isn’t covered yet, so this isn’t extra spending money.',
+  runway: 'Runway',
+  runwayNoCash: 'Link a bank to measure runway.',
+  runwayNoBills: 'Add fixed bills to measure runway.',
+  runwayMeterNote: 'A full meter is 6 months of fixed bills.',
+  dueDateUnknown: 'Due date unknown',
+  spreadPrompt:
+    'One month is tight. Spread it across free-to-live surplus only if the retirement floor and runway stay on track.',
+  goalPaceNote:
+    'Savings pace is split across active goals by each monthly plan, so the same dollars aren’t counted twice.',
 } as const;
 
 /** Empty and error states — Penny owns all of them. */

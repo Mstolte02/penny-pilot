@@ -17,6 +17,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BankLinkButton } from '@/components/bank-link-button';
+import { FlightPathCard } from '@/components/flight-path-card';
 import { Card, PennyBadge, PillButton, StepDots, ToggleChip } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
 import { BottomTabInset, MaxContentWidth, Radius, Spacing, WizardColors } from '@/constants/theme';
@@ -175,6 +176,8 @@ export default function SetupScreen() {
     setPlanLines,
     goals,
     setGoals,
+    lifeProfile,
+    setLifeProfile,
   } = useFinance();
   const [step, setStep] = useState(0);
   const [rerun, setRerun] = useState(false);
@@ -636,6 +639,18 @@ export default function SetupScreen() {
                   Pick a budget style to start with and the goals you&apos;re flying toward. Penny
                   suggests, you decide.
                 </ThemedText>
+                <FlightPathCard
+                  profile={lifeProfile}
+                  onChange={(patch) => setLifeProfile((current) => ({ ...current, ...patch }))}
+                  bare
+                  palette={{
+                    text: WizardColors.text,
+                    textSecondary: WizardColors.textSecondary,
+                    border: WizardColors.border,
+                    inputBackground: WizardColors.background,
+                    accent: WizardColors.accent,
+                  }}
+                />
                 <View style={styles.styleList}>
                   {budgetStyles.map((style) => (
                     <View key={style.value}>

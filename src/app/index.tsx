@@ -16,52 +16,32 @@ import {
   Screen,
 } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
+import { LifetimeSummary } from '@/components/lifetime-summary';
 import { Colors, Spacing } from '@/constants/theme';
 import { SETUP_COMPLETE_KEY } from '@/constants/penny-voice';
-import { daysInMonthOf, formatMoney, formatMonth, safeToSpendToday } from '@/domain/mobile-finance';
+import {
+  chooseSavingsProjectionPace,
+  formatBillDue,
+  goalArrivalLabel,
+  householdMonthlyNets,
+  lifetimePlanSummary,
+  liquidCash,
+  listUpcomingBills,
+  nextUpcomingBill,
+  observedMonthlyIncome,
+  planObligationTotals,
+  projectGoalPath,
+  readRunway,
+} from '@/domain/lifetime-utility';
+import { daysInMonthOf, formatMoney, formatMonth, safeToSpendToday, todayLocal } from '@/domain/mobile-finance';
 import { pennyInsights } from '@/domain/penny-insights';
 import { useTheme } from '@/hooks/use-theme';
-import { planFromLines, useFinance, type PlanLine, type StoredTransaction } from '@/services/finance-store';
-
-type UpcomingBill = {
-  name: string;
-  amount: number;
-  dueDay: number;
-  monthOffset: 0 | 1;
-};
-
-/**
- * Fixed budget lines double as the bill reminder list. Due days come from the most
- * recent matching transaction when one exists; otherwise they get a stable spread
- * so the prototype always has a believable "next bill".
- */
-function upcomingBills(
-  dayOfMonth: number,
-  planLines: PlanLine[],
-  transactions: StoredTransaction[]
-): UpcomingBill[] {
-  const bills = planLines
-    .filter((line) => line.type === 'fixed' && line.amount > 0)
-    .map((line, index) => {
-      const lastPosting = [...transactions]
-        .reverse()
-        .find((transaction) => transaction.item === line.name);
-      const dueDay = lastPosting ? Number(lastPosting.date.slice(8, 10)) : ((index * 7) % 27) + 2;
-      return { name: line.name, amount: line.amount, dueDay };
-    });
-
-  return bills
-    .map<UpcomingBill>((bill) => ({
-      ...bill,
-      monthOffset: bill.dueDay >= dayOfMonth ? 0 : 1,
-    }))
-    .sort((a, b) => a.monthOffset - b.monthOffset || a.dueDay - b.dueDay);
-}
+import { planFromLines, useFinance } from '@/services/finance-store';
 
 export default function OverviewScreen() {
   const router = useRouter();
   const theme = useTheme();
-  const { transactions, planLines, goals } = useFinance();
+  const { transactions, planLines, goals, plannedExpenses, lifeProfile, bankAccounts } = useFinance();
 
   // First run belongs to the setup wizard; the flag flips when setup is approved.
   useEffect(() => {
@@ -84,17 +64,47 @@ export default function OverviewScreen() {
     const dayOfMonth = Math.min(totalDays, Math.max(1, now.getDate()));
     const datePosition = dayOfMonth / totalDays;
     const burn = safe.flexBudget > 0 ? safe.flexSpent / safe.flexBudget : 0;
-    const bills = upcomingBills(dayOfMonth, planLines, transactions);
+    const bills = listUpcomingBills(dayOfMonth, planLines, transactions);
     const goal = goals[0] ?? null;
     const goalProgress = goal && goal.target > 0 ? Math.min(goal.current / goal.target, 1) : 0;
-    const goalArrival = goal ? formatMonth(goal.targetDate) : '';
+    const totals = planObligationTotals(planLines);
+    const summary = lifetimePlanSummary({
+      profile: lifeProfile,
+      observedMonthlyIncome: observedMonthlyIncome(transactions, now),
+      fixedObligations: totals.fixedObligations,
+      flexibleBudget: totals.flexibleBudget,
+    });
+    const runway = readRunway(liquidCash(bankAccounts).amount, totals.fixedObligations);
+    const alreadyThere = Boolean(goal && goal.target > 0 && goal.current >= goal.target);
+    const goalPath = goal
+      ? projectGoalPath({
+          goal,
+          goals,
+          householdActualMonthly: chooseSavingsProjectionPace(householdMonthlyNets(transactions, now)),
+          householdBudgetedMonthly: summary.incomeSource === 'none' ? null : Math.max(0, summary.freeToLive),
+          plannedExpenses: plannedExpenses.map((expense) => ({
+            date: expense.date,
+            description: expense.name,
+            amount: expense.amount,
+          })),
+          savingsApyPct: lifeProfile.savingsApyPct,
+          startDate: todayLocal(now),
+          horizonMonths: 480,
+        })
+      : null;
+    const projectedArrival = goal ? goalArrivalLabel(goalPath?.actualMonth ?? null, alreadyThere) : '';
+    const goalArrival =
+      goal?.mode === 'deadline' && goal.targetDate
+        ? `${projectedArrival} · need by ${formatMonth(goal.targetDate.slice(0, 7))}`
+        : projectedArrival;
     const monthName = now.toLocaleDateString('en-US', { month: 'long' });
-    const nextBill = bills[0] ?? null;
+    const nextBill = nextUpcomingBill(bills);
     const nextBillMonth = new Date(
       now.getFullYear(),
       now.getMonth() + (nextBill?.monthOffset ?? 0),
       1
     ).toLocaleDateString('en-US', { month: 'short' });
+    const nextBillDue = nextBill ? formatBillDue(nextBill, nextBillMonth) : '';
 
     const insights = pennyInsights({
       transactions,
@@ -115,10 +125,12 @@ export default function OverviewScreen() {
       goalProgress,
       goalArrival,
       nextBill,
-      nextBillMonth,
+      nextBillDue,
+      summary,
+      runway,
       insights,
     };
-  }, [transactions, planLines, goals]);
+  }, [transactions, planLines, goals, plannedExpenses, lifeProfile, bankAccounts]);
 
   const { safe, burn, datePosition } = view;
   const onTrack = burn <= datePosition;
@@ -154,6 +166,10 @@ export default function OverviewScreen() {
               overBudget ? Colors.light.danger : onTrack ? Colors.light.success : Colors.light.brassDark
             }
           />
+        </FadeInUp>
+
+        <FadeInUp delay={40}>
+          <LifetimeSummary summary={view.summary} runway={view.runway} />
         </FadeInUp>
 
         <FadeInUp delay={80}>
@@ -192,7 +208,7 @@ export default function OverviewScreen() {
                     {view.nextBill.name}
                   </ThemedText>
                   <ThemedText type="small" themeColor="textSecondary">
-                    Due {view.nextBillMonth} {view.nextBill.dueDay}
+                    {view.nextBillDue}
                   </ThemedText>
                 </View>
                 <LuggageTag color={theme.ink} height={40}>
@@ -216,7 +232,7 @@ export default function OverviewScreen() {
                       {view.goal.name}
                     </ThemedText>
                     <ThemedText type="small" themeColor="textSecondary">
-                      Arrival by {view.goalArrival}
+                      {view.goalArrival}
                     </ThemedText>
                   </View>
                   <Pill label={`${Math.round(view.goalProgress * 100)}%`} tone="good" />

@@ -14,6 +14,9 @@ import {
 } from 'react-native';
 
 import { ChartValueTable, ExpandableChart } from '@/components/chart-expander';
+import { DueDayField } from '@/components/due-day-field';
+import { FlightPathCard } from '@/components/flight-path-card';
+import { LifetimeSummary } from '@/components/lifetime-summary';
 import { LineChart } from '@/components/mini-charts';
 import { FadeInUp } from '@/components/penny-motion';
 import {
@@ -28,18 +31,22 @@ import {
 } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
 import { chartPalette, colorForCategory, Radius, Spacing } from '@/constants/theme';
-import { BUDGET_STYLE_KEY } from '@/constants/penny-voice';
+import { BUDGET_STYLE_KEY, lifetimeCopy } from '@/constants/penny-voice';
 import { iconForCategory } from '@/constants/category-icons';
 import { LuggageTag, Medal } from '@/components/flight-deck';
-import { mobileSavingsConfig } from '@/data/personal-finance-template';
 import type { BudgetStyle } from '@/domain/finance';
 import {
-  avgForecast,
-  forecastMonths,
+  chooseSavingsProjectionPace,
+  householdMonthlyNets,
+  lifetimePlanSummary,
+  observedMonthlyIncome,
+  planObligationTotals,
+  projectGoalPath,
+} from '@/domain/lifetime-utility';
+import {
   formatMoney,
   formatMonth,
   monthKey,
-  projectSavings,
   todayLocal,
 } from '@/domain/mobile-finance';
 import { useTheme } from '@/hooks/use-theme';
@@ -164,14 +171,6 @@ function monthsBetween(startMonth: string, endMonth: string) {
   return (endYear - startYear) * 12 + (endNumber - startNumber);
 }
 
-function chooseSavingsProjectionPace(values: number[]) {
-  if (values.length < 4) return avgForecast(values, Math.max(values.length, 1));
-  if (values.length < 9) return avgForecast(values, 6);
-  const avg6 = avgForecast(values, 6);
-  const avg12 = avgForecast(values, 12);
-  return Math.abs(avg6 - avg12) / Math.max(Math.abs(avg12), 1) > 0.18 ? avg6 : avg12;
-}
-
 function methodLabel(method: ForecastMethod) {
   return METHOD_OPTIONS.find((option) => option.value === method)?.label ?? 'Medium term';
 }
@@ -194,6 +193,8 @@ export default function PlanScreen() {
     setGoals,
     plannedExpenses,
     setPlannedExpenses,
+    lifeProfile,
+    setLifeProfile,
   } = useFinance();
   const [active, setActive] = useState('budget');
   const [openSection, setOpenSection] = useState<string | null>(null);
@@ -268,15 +269,18 @@ export default function PlanScreen() {
     }));
   }, [lines, adjustments, transactions]);
 
-  const monthlyIncome = useMemo(() => {
-    // Full months only: a partial first or current month would drag the average down.
-    const months = new Set(forecastMonths(transactions));
-    if (months.size === 0) return 0;
-    const total = transactions
-      .filter((transaction) => transaction.type === 'income' && months.has(monthKey(transaction.date)))
-      .reduce((sum, transaction) => sum + transaction.moneyIn, 0);
-    return total / months.size;
-  }, [transactions]);
+  const monthlyIncome = useMemo(() => observedMonthlyIncome(transactions), [transactions]);
+  const obligationTotals = useMemo(() => planObligationTotals(lines), [lines]);
+  const lifetime = useMemo(
+    () =>
+      lifetimePlanSummary({
+        profile: lifeProfile,
+        observedMonthlyIncome: monthlyIncome,
+        fixedObligations: obligationTotals.fixedObligations,
+        flexibleBudget: obligationTotals.flexibleBudget,
+      }),
+    [lifeProfile, monthlyIncome, obligationTotals]
+  );
   const totalCapacity = sections.reduce((sum, section) => sum + section.capacity, 0);
   const savingsTarget = monthlyIncome - totalCapacity;
   const overCommitted = savingsTarget < 0;
@@ -473,38 +477,29 @@ export default function PlanScreen() {
   const selectedGoal = goals.find((entry) => entry.id === selectedGoalId) ?? goals[0];
 
   const projection = useMemo(() => {
-    const values = forecastMonths(transactions).map((m) =>
-      transactions
-        .filter((transaction) => monthKey(transaction.date) === m)
-        .reduce(
-          (sum, transaction) =>
-            sum +
-              (transaction.type === 'income'
-                ? transaction.moneyIn
-                : transaction.type === 'expense'
-                  ? -transaction.moneyOut
-                  : 0),
-          0
-        )
-    );
-    const actualPace = chooseSavingsProjectionPace(values);
+    const actualPace = chooseSavingsProjectionPace(householdMonthlyNets(transactions));
     const savingsGoal = selectedGoal ?? goals[0];
     const plannedForProjection = plannedExpenses.map((expense) => ({
       date: expense.date,
       description: expense.name,
       amount: expense.amount,
     }));
-    // With no goal yet, start from zero today. Never from someone else's balance.
-    const points = projectSavings({
-      startBalance: savingsGoal?.current ?? 0,
-      startDate: todayLocal(),
-      months: horizon,
-      budgetedMonthly: savingsGoal?.monthlyTarget ?? Math.max(0, Math.round(actualPace)),
-      actualMonthly: actualPace,
-      plannedExpenses: plannedForProjection,
-      recurringExpenses: mobileSavingsConfig.recurringExpenses,
-      apyMonthly: mobileSavingsConfig.savingsApy / 12,
-    });
+    // Each goal gets only its share of the household pace, at the life-profile APY.
+    // Ongoing bills are already inside that pace, so template recurring costs are not applied.
+    const path = savingsGoal
+      ? projectGoalPath({
+          goal: savingsGoal,
+          goals,
+          householdActualMonthly: actualPace,
+          householdBudgetedMonthly:
+            lifetime.incomeSource === 'none' ? null : Math.max(0, lifetime.freeToLive),
+          plannedExpenses: plannedForProjection,
+          savingsApyPct: lifeProfile.savingsApyPct,
+          startDate: todayLocal(),
+          horizonMonths: horizon,
+        })
+      : null;
+    const points = path?.points ?? [];
     const expenseMonths = new Set(
       plannedExpenses.map((expense) => expense.date.slice(0, 7))
     );
@@ -512,8 +507,17 @@ export default function PlanScreen() {
       .map((point, index) => (expenseMonths.has(point.month) ? index : -1))
       .filter((index) => index >= 0);
 
-    return { points, actualPace, markerIndexes };
-  }, [goals, horizon, plannedExpenses, selectedGoal, transactions]);
+    return { points, actualPace, markerIndexes, share: path?.share ?? null };
+  }, [
+    goals,
+    horizon,
+    lifeProfile.savingsApyPct,
+    lifetime.freeToLive,
+    lifetime.incomeSource,
+    plannedExpenses,
+    selectedGoal,
+    transactions,
+  ]);
 
   const goalSummary = useMemo(() => {
     const target = selectedGoal?.target ?? 0;
@@ -614,6 +618,12 @@ export default function PlanScreen() {
               ? ` · ${formatMoney(Math.max(0, savingsTarget))} unassigned from average income`
               : ''}
           </ThemedText>
+
+          <LifetimeSummary summary={lifetime} showRunway={false} />
+          <FlightPathCard
+            profile={lifeProfile}
+            onChange={(patch) => setLifeProfile((current) => ({ ...current, ...patch }))}
+          />
 
           <Card style={styles.styleCard}>
             <ThemedText type="smallBold">Budget style</ThemedText>
@@ -819,6 +829,13 @@ export default function PlanScreen() {
                               </View>
                             </View>
                           ) : null}
+                          {line.type === 'fixed' ? (
+                            <DueDayField
+                              name={line.name}
+                              value={line.dueDay}
+                              onChange={(dueDay) => updateLine(line.id, { dueDay })}
+                            />
+                          ) : null}
                           <View style={styles.lineControls}>
                             <ToggleChip
                               label="Fixed"
@@ -928,7 +945,16 @@ export default function PlanScreen() {
             <View style={styles.destinationStats}>
               <DestinationStat label="Saved" value={formatMoney(selectedGoal?.current ?? 0)} />
               <DestinationStat label="Goal" value={formatMoney(selectedGoal?.target ?? 0)} />
-              <DestinationStat label="Plan" value={`${formatMoney(selectedGoal?.monthlyTarget ?? 0)}/mo`} />
+              <DestinationStat
+                label="This goal’s share"
+                value={`${formatMoney(projection.share?.actualMonthly ?? 0)}/mo`}
+              />
+              <ThemedText type="small" themeColor="textSecondary">
+                {lifetimeCopy.goalPaceNote}
+                {projection.share
+                  ? ` This goal’s planned pace is ${formatMoney(projection.share.budgetedMonthly)}/mo.`
+                  : ''}
+              </ThemedText>
             </View>
             <View style={styles.addActions}>
               <PillButton tone="primary" onPress={() => openGoalEditor()}>
@@ -1074,10 +1100,14 @@ export default function PlanScreen() {
           </Card>
 
           <SpeechBubble
-            expression={projection.actualPace >= (selectedGoal?.monthlyTarget ?? 0) ? 'onTrack' : 'thinking'}>
-            {projection.actualPace >= (selectedGoal?.monthlyTarget ?? 0)
-              ? 'You’re keeping up with the plan, so the arrival date looks safe.'
-              : 'You’re a bit behind plan. Shifting some budget to savings would bring the arrival date closer.'}
+            expression={
+              (projection.share?.actualMonthly ?? 0) + 0.5 >= (projection.share?.budgetedMonthly ?? 0)
+                ? 'onTrack'
+                : 'thinking'
+            }>
+            {(projection.share?.actualMonthly ?? 0) + 0.5 >= (projection.share?.budgetedMonthly ?? 0)
+              ? 'This goal’s share of the savings pace is keeping up with its plan.'
+              : 'This goal’s share of the savings pace is behind its plan. Moving some of the monthly plan toward it would bring the arrival closer.'}
           </SpeechBubble>
         </ScrollView>
       )}
@@ -1415,6 +1445,13 @@ function StyleLineAmountRow({
         <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
           {sectionLabel}
         </ThemedText>
+        {line.type === 'fixed' ? (
+          <DueDayField
+            name={line.name}
+            value={line.dueDay}
+            onChange={(dueDay) => onUpdateLine(line.id, { dueDay })}
+          />
+        ) : null}
       </View>
       <BudgetAmountInput
         value={line.amount}

@@ -16,6 +16,12 @@ import { BUDGET_STYLE_KEY, SETUP_COMPLETE_KEY, WIZARD_STATE_KEY } from '@/consta
 import type { BankAccount } from '@/domain/finance';
 import { mobileBudgetPlan } from '@/data/personal-finance-template';
 import {
+  defaultLifeProfile,
+  lifeProfileIsCustomized,
+  normalizeLifeProfile,
+  type LifeProfile,
+} from '@/domain/lifetime-utility';
+import {
   avgForecast,
   ewmaForecast,
   forecastMonths,
@@ -75,6 +81,8 @@ export type PlanLine = {
   amount: number;
   method: ForecastMethod;
   match?: [string, string][];
+  /** Day of month for a fixed bill. Empty until a transaction or the person confirms one. */
+  dueDay?: number | null;
 };
 
 export type GoalMode = 'track' | 'deadline';
@@ -111,6 +119,7 @@ type Collections = {
   cancelFlags: Record<string, boolean>;
   transactionEdits: Record<string, FeedTransactionPatch>;
   resolvedReviewIds: string[];
+  lifeProfile: LifeProfile;
 };
 
 const COLLECTION_KEYS = Object.keys({
@@ -122,6 +131,7 @@ const COLLECTION_KEYS = Object.keys({
   cancelFlags: null,
   transactionEdits: null,
   resolvedReviewIds: null,
+  lifeProfile: null,
 } satisfies Record<keyof Collections, null>) as (keyof Collections)[];
 
 async function readCollection<K extends keyof Collections>(key: K): Promise<Collections[K] | null> {
@@ -268,6 +278,16 @@ function emptyCollections(): Collections {
     cancelFlags: {},
     transactionEdits: {},
     resolvedReviewIds: [],
+    lifeProfile: defaultLifeProfile(),
+  };
+}
+
+/** Old account snapshots have no lifeProfile. Missing fields keep the defaults. */
+function collectionsFromPartial(collections: Partial<Collections>): Collections {
+  return {
+    ...emptyCollections(),
+    ...collections,
+    lifeProfile: normalizeLifeProfile(collections.lifeProfile),
   };
 }
 
@@ -331,7 +351,8 @@ async function hasUserData(collections: Collections) {
         (transaction) =>
           (transaction.source !== 'bank' && transaction.source !== 'sample') ||
           transaction.categorySource === 'user'
-      )
+      ) ||
+      lifeProfileIsCustomized(collections.lifeProfile)
   );
 }
 
@@ -414,6 +435,7 @@ type FinanceStore = {
   adjustments: Record<string, number>;
   goals: GoalPlan[];
   plannedExpenses: PlannedExpensePlan[];
+  lifeProfile: LifeProfile;
   cancelFlags: Record<string, boolean>;
   transactionEdits: Record<string, FeedTransactionPatch>;
   resolvedReviewIds: string[];
@@ -424,6 +446,7 @@ type FinanceStore = {
   setAdjustments: (updater: Updater<Record<string, number>>) => void;
   setGoals: (updater: Updater<GoalPlan[]>) => void;
   setPlannedExpenses: (updater: Updater<PlannedExpensePlan[]>) => void;
+  setLifeProfile: (updater: Updater<LifeProfile>) => void;
   setCancelFlags: (updater: Updater<Record<string, boolean>>) => void;
   setTransactionEdits: (updater: Updater<Record<string, FeedTransactionPatch>>) => void;
   markReviewResolved: (id: string) => void;
@@ -456,6 +479,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
   const [adjustments, setAdjustmentsState] = useState<Record<string, number>>({});
   const [goals, setGoalsState] = useState<GoalPlan[]>([]);
   const [plannedExpenses, setPlannedExpensesState] = useState<PlannedExpensePlan[]>([]);
+  const [lifeProfile, setLifeProfileState] = useState<LifeProfile>(defaultLifeProfile);
   const [cancelFlags, setCancelFlagsState] = useState<Record<string, boolean>>({});
   const [transactionEdits, setTransactionEditsState] = useState<Record<string, FeedTransactionPatch>>({});
   const [resolvedReviewIds, setResolvedReviewIdsState] = useState<string[]>([]);
@@ -570,16 +594,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
   // The plan, goals, categories and imports are saved to the signed-in user's account, so a
   // reinstall or a new phone gets them back. Local storage stays the working copy.
 
-  const latest = useRef<Collections>({
-    transactions: [],
-    planLines: [],
-    adjustments: {},
-    goals: [],
-    plannedExpenses: [],
-    cancelFlags: {},
-    transactionEdits: {},
-    resolvedReviewIds: [],
-  });
+  const latest = useRef<Collections>(emptyCollections());
   latest.current = {
     transactions,
     planLines,
@@ -589,6 +604,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     cancelFlags,
     transactionEdits,
     resolvedReviewIds,
+    lifeProfile,
   };
   /** The user whose data is on screen now. Saving starts only once this is set. */
   const cloudUser = useRef<string | null>(null);
@@ -599,7 +615,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
   const conflictOpen = useRef(false);
 
   const applyCollections = useCallback((collections: Partial<Collections>) => {
-    const next = { ...emptyCollections(), ...collections };
+    const next = collectionsFromPartial(collections);
     // Bank rows come back on the next sync; only the ones the user categorized are saved.
     latest.current = next;
     transactionsRef.current = next.transactions;
@@ -609,6 +625,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     setAdjustmentsState(next.adjustments);
     setGoalsState(next.goals);
     setPlannedExpensesState(next.plannedExpenses);
+    setLifeProfileState(next.lifeProfile);
     setCancelFlagsState(next.cancelFlags);
     setTransactionEditsState(next.transactionEdits);
     setResolvedReviewIdsState(next.resolvedReviewIds);
@@ -743,6 +760,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     adjustments,
     goals,
     plannedExpenses,
+    lifeProfile,
     cancelFlags,
     transactionEdits,
     resolvedReviewIds,
@@ -795,6 +813,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
         storedCancelFlags,
         storedEdits,
         storedResolved,
+        storedLifeProfile,
       ] = await Promise.all([
         readCollection('transactions'),
         readCollection('planLines'),
@@ -804,6 +823,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
         readCollection('cancelFlags'),
         readCollection('transactionEdits'),
         readCollection('resolvedReviewIds'),
+        readCollection('lifeProfile'),
       ]);
       if (!mounted) return;
 
@@ -820,6 +840,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       setAdjustmentsState(storedAdjustments ?? {});
       setGoalsState(storedPersonalGoals ?? seedGoals(seededTransactions));
       setPlannedExpensesState(storedPersonalExpenses ?? seedPlannedExpenses());
+      setLifeProfileState(normalizeLifeProfile(storedLifeProfile));
       setCancelFlagsState(storedCancelFlags ?? {});
       setTransactionEditsState(storedEdits ?? {});
       setResolvedReviewIdsState(storedResolved ?? []);
@@ -834,6 +855,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       setPlanLinesState(seedPlanLines(seeded));
       setGoalsState(seedGoals(seeded));
       setPlannedExpensesState(seedPlannedExpenses());
+      setLifeProfileState(defaultLifeProfile());
       setReady(true);
     });
 
@@ -871,6 +893,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       adjustments,
       goals,
       plannedExpenses,
+      lifeProfile,
       cancelFlags,
       transactionEdits,
       resolvedReviewIds,
@@ -918,6 +941,13 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       setAdjustments: simpleSetter('adjustments', setAdjustmentsState),
       setGoals: simpleSetter('goals', setGoalsState),
       setPlannedExpenses: simpleSetter('plannedExpenses', setPlannedExpensesState),
+      setLifeProfile: (updater) => {
+        setLifeProfileState((previous) => {
+          const next = normalizeLifeProfile(resolveUpdater(updater, previous));
+          persistCollection('lifeProfile', next);
+          return next;
+        });
+      },
       setCancelFlags: simpleSetter('cancelFlags', setCancelFlagsState),
       setTransactionEdits: simpleSetter('transactionEdits', setTransactionEditsState),
       markReviewResolved: (id) => {
@@ -936,6 +966,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
         setAdjustmentsState({});
         setGoalsState(seedGoals(seeded));
         setPlannedExpensesState(seedPlannedExpenses());
+        setLifeProfileState(defaultLifeProfile());
         setCancelFlagsState({});
         setTransactionEditsState({});
         setResolvedReviewIdsState([]);
@@ -985,6 +1016,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     adjustments,
     goals,
     plannedExpenses,
+    lifeProfile,
     cancelFlags,
     transactionEdits,
     resolvedReviewIds,

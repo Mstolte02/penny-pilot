@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { FlightPathCard } from '@/components/flight-path-card';
 import { Medal } from '@/components/flight-deck';
 import { Card, PennyBadge, PillButton, SpeechBubble, ToggleChip } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
@@ -82,7 +83,7 @@ const NOTIFICATION_DEFAULTS: Record<NotificationKey, boolean> = {
 export default function AccountScreen() {
   const router = useRouter();
   const { preference, setPreference } = useThemePreference();
-  const { resetToSeeds, signOutAndClear, clearLocal } = useFinance();
+  const { resetToSeeds, signOutAndClear, clearLocal, lifeProfile, setLifeProfile } = useFinance();
   const { syncToServer: syncConsentToServer } = useConsent();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [status, setStatus] = useState<string>('Checking session...');
@@ -275,6 +276,11 @@ export default function AccountScreen() {
               ))}
             </View>
           </Card>
+
+          <FlightPathCard
+            profile={lifeProfile}
+            onChange={(patch) => setLifeProfile((current) => ({ ...current, ...patch }))}
+          />
 
           <Card>
             <ThemedText type="smallBold">{user ? 'Signed in' : 'Not signed in'}</ThemedText>

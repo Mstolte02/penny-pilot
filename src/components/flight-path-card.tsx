@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { StyleSheet, TextInput, View } from 'react-native';
 
-import { Card } from '@/components/penny-ui';
+import { Card, ToggleChip } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
 import { lifetimeCopy } from '@/constants/penny-voice';
 import { Radius, Spacing } from '@/constants/theme';
@@ -10,6 +10,7 @@ import {
   DEFAULT_SAVINGS_APY_PCT,
   type LifeProfile,
 } from '@/domain/lifetime-utility';
+import { LIFE_STAGE_ORDER, lifeStagePlan } from '@/domain/obligations';
 import { useTheme } from '@/hooks/use-theme';
 
 type Palette = {
@@ -122,6 +123,28 @@ export function FlightPathCard({
           {lifetimeCopy.flightPathBody}
         </ThemedText>
       </View>
+      <View style={styles.stageBlock}>
+        <ThemedText type="smallBold" style={{ color: colors.text }}>
+          Life stage
+        </ThemedText>
+        <ThemedText type="small" style={{ color: colors.textSecondary }}>
+          {lifeStagePlan(profile.lifeStage).tone} Target runway is {lifeStagePlan(profile.lifeStage).runwayMonths}{' '}
+          months of fixed bills. High-APR balances stay a priority at every stage.
+        </ThemedText>
+        <View style={styles.stages}>
+          {LIFE_STAGE_ORDER.map((stage) => {
+            const plan = lifeStagePlan(stage);
+            return (
+              <ToggleChip
+                key={stage}
+                label={`${plan.label} · ${plan.runwayMonths} mo`}
+                selected={profile.lifeStage === stage}
+                onPress={() => onChange({ lifeStage: stage })}
+              />
+            );
+          })}
+        </View>
+      </View>
       <View style={styles.grid}>
         <NumberField
           label="Age"
@@ -210,6 +233,14 @@ const styles = StyleSheet.create({
   },
   copy: {
     gap: Spacing.one,
+  },
+  stageBlock: {
+    gap: Spacing.two,
+  },
+  stages: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
   },
   grid: {
     flexDirection: 'row',

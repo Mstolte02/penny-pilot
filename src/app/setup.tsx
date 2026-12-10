@@ -434,6 +434,7 @@ export default function SetupScreen() {
           ),
           selectedGoalKinds: goals.map(() => 'custom' as GoalKind),
           guidanceTone: 'balanced',
+          lifeStage: lifeProfile.lifeStage,
           bankSyncIntent: syncIntent,
           completedAt: new Date().toISOString(),
         };

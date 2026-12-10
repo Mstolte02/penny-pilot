@@ -25,7 +25,6 @@ import {
 } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
 import { chartPalette, colorForCategory, Spacing } from '@/constants/theme';
-import { mobileSavingsConfig } from '@/data/personal-finance-template';
 import {
   actualMonthlyNet,
   formatMoney,
@@ -91,7 +90,7 @@ type DrillCategory = { name: string; value: number; share: number; color: string
 
 export default function LogbookScreen() {
   const theme = useTheme();
-  const { transactions, planLines, goals, bankAccounts } = useFinance();
+  const { transactions, planLines, goals, bankAccounts, lifeProfile } = useFinance();
   const [active, setActive] = useState('report');
   const [weekly, setWeekly] = useState(100);
   const [openCategory, setOpenCategory] = useState<string | null>(null);
@@ -641,7 +640,7 @@ export default function LogbookScreen() {
             Why 7%? It&apos;s the long-run average of a broad stock index fund, for money you
             won&apos;t touch for 5+ years. Keep short-term money, like your emergency and home
             funds, in a high-yield savings account: around{' '}
-            {(mobileSavingsConfig.savingsApy * 100).toFixed(1)}% APY right now, with no market
+            {lifeProfile.savingsApyPct.toFixed(1)}% APY in your flight path, with no market
             swings. Markets drop some years. Staying invested is what earns the average.
           </SpeechBubble>
         </ScrollView>

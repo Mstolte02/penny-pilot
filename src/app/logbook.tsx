@@ -12,6 +12,7 @@ import {
 } from '@/components/category-trend-grid';
 import { ChartValueTable, ExpandableChart } from '@/components/chart-expander';
 import { LineChart } from '@/components/mini-charts';
+import { LogbookObligations } from '@/components/logbook-obligations';
 import { FadeInUp } from '@/components/penny-motion';
 import {
   Card,
@@ -24,6 +25,7 @@ import {
   ToggleChip,
 } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
+import { obligationCopy } from '@/constants/penny-voice';
 import { chartPalette, colorForCategory, Spacing } from '@/constants/theme';
 import {
   actualMonthlyNet,
@@ -36,19 +38,25 @@ import {
   todayLocal,
   uniqueMonths,
 } from '@/domain/mobile-finance';
+import {
+  balanceInTodaysDollars,
+  compoundHorizonYears,
+  compoundingCurve,
+  DEFAULT_RETIREMENT_AGE,
+  LONG_RUN_MARKET_RETURN_PCT,
+} from '@/domain/obligations';
 import { useTheme } from '@/hooks/use-theme';
 import { useFinance } from '@/services/finance-store';
 
 const SEGMENTS = [
   { label: 'Monthly report', value: 'report' },
+  { label: 'Obligations', value: 'obligations' },
   { label: 'Net worth', value: 'networth' },
 ];
 
 const WEEKLY_OPTIONS = [25, 50, 100];
 /** Months shown in every category small-multiple — uniform so cards compare cleanly. */
 const CATEGORY_WINDOW = 8;
-const EDUCATION_YEARS = 10;
-const EDUCATION_RETURN = 0.07;
 
 function shortMonth(month: string) {
   return formatMonth(month).replace(/ \d{2}(\d{2})$/, " '$1");
@@ -67,23 +75,6 @@ function dayOfMonthLabel(date: string) {
   return new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
-/** Future value of a steady weekly contribution, compounded monthly. */
-function educationCurve(weekly: number) {
-  const monthlyContribution = (weekly * 52) / 12;
-  const monthlyRate = EDUCATION_RETURN / 12;
-  const points: { label: string; value: number }[] = [];
-  let balance = 0;
-
-  for (let month = 1; month <= EDUCATION_YEARS * 12; month += 1) {
-    balance = balance * (1 + monthlyRate) + monthlyContribution;
-    if (month % 12 === 0) {
-      points.push({ label: `Yr ${month / 12}`, value: Math.round(balance) });
-    }
-  }
-
-  return points;
-}
-
 type DrillTransaction = { id: string; item: string; date: string; amount: number };
 type DrillSub = { name: string; value: number; transactions: DrillTransaction[] };
 type DrillCategory = { name: string; value: number; share: number; color: string; subs: DrillSub[] };
@@ -93,6 +84,7 @@ export default function LogbookScreen() {
   const { transactions, planLines, goals, bankAccounts, lifeProfile } = useFinance();
   const [active, setActive] = useState('report');
   const [weekly, setWeekly] = useState(100);
+  const [todaysDollars, setTodaysDollars] = useState(false);
   const [openCategory, setOpenCategory] = useState<string | null>(null);
   const [openSub, setOpenSub] = useState<string | null>(null);
 
@@ -268,18 +260,52 @@ export default function LogbookScreen() {
     }
     const window = months.slice(-12);
     const offset = months.length - window.length;
-    const points = window.map((m, index) => ({
+    const nominalPoints = window.map((m, index) => ({
       label: shortMonth(m),
       value: Math.round(balances[offset + index] * 100) / 100,
     }));
+    const points = todaysDollars
+      ? nominalPoints.map((point, index) => ({
+          ...point,
+          value:
+            Math.round(
+              balanceInTodaysDollars(
+                point.value,
+                nominalPoints.length - 1 - index,
+                lifeProfile.inflationRatePct
+              ) * 100
+            ) / 100,
+        }))
+      : nominalPoints;
     const current = points[points.length - 1]?.value ?? syncedNetWorth ?? 0;
     const yearAgo = points[0]?.value ?? 0;
 
     return { points, current, change: current - yearAgo, synced: syncedNetWorth != null };
-  }, [base, goals, syncedNetWorth]);
+  }, [base, goals, lifeProfile.inflationRatePct, syncedNetWorth, todaysDollars]);
 
-  const education = useMemo(() => educationCurve(weekly), [weekly]);
+  const compoundYears = compoundHorizonYears(lifeProfile.age);
+  const education = useMemo(
+    () =>
+      compoundingCurve({
+        weekly,
+        years: compoundYears,
+        annualReturnPct: LONG_RUN_MARKET_RETURN_PCT,
+        inflationRatePct: lifeProfile.inflationRatePct,
+      }).map((point) => ({
+        label: point.label,
+        value: todaysDollars ? point.real : point.nominal,
+        contributed: point.contributed,
+      })),
+    [compoundYears, lifeProfile.inflationRatePct, todaysDollars, weekly]
+  );
   const educationFinal = education[education.length - 1]?.value ?? 0;
+  const yearWord = compoundYears === 1 ? 'year' : 'years';
+  const horizonNote =
+    lifeProfile.age == null
+      ? `${compoundYears} ${yearWord}, until an age is set on the flight path`
+      : lifeProfile.age >= DEFAULT_RETIREMENT_AGE
+        ? `${compoundYears} ${yearWord}, already at the retirement age of ${DEFAULT_RETIREMENT_AGE}`
+        : `${compoundYears} ${yearWord} to age ${DEFAULT_RETIREMENT_AGE}`;
   const netUp = report.netM >= 0;
 
   // Full amounts, never abbreviated: size the row off its longest value so all
@@ -296,12 +322,19 @@ export default function LogbookScreen() {
     <Screen
       eyebrow="Logbook"
       title="Logbook"
-      subtitle="Monthly reports and net worth"
+      subtitle="Monthly reports, obligations, and net worth"
       mascot={<PennyBadge expression={netUp ? 'onTrack' : 'thinking'} />}
       segments={SEGMENTS}
       active={active}
       onSelect={setActive}>
-      {active === 'report' ? (
+      {active === 'obligations' ? (
+        <ScrollView
+          style={styles.panel}
+          contentContainerStyle={styles.body}
+          showsVerticalScrollIndicator={false}>
+          <LogbookObligations lines={planLines} profile={lifeProfile} />
+        </ScrollView>
+      ) : active === 'report' ? (
         <ScrollView
           style={styles.panel}
           contentContainerStyle={styles.body}
@@ -523,6 +556,23 @@ export default function LogbookScreen() {
           style={styles.panel}
           contentContainerStyle={styles.body}
           showsVerticalScrollIndicator={false}>
+          <View style={styles.weeklyChips}>
+            <ToggleChip
+              label="Today’s dollars"
+              selected={todaysDollars}
+              onPress={() => setTodaysDollars((current) => !current)}
+            />
+            <ToggleChip
+              label="Nominal dollars"
+              selected={!todaysDollars}
+              onPress={() => setTodaysDollars(false)}
+            />
+          </View>
+          <ThemedText type="small" themeColor="textSecondary">
+            {todaysDollars ? obligationCopy.todaysDollarsOn : obligationCopy.todaysDollarsOff} Inflation assumption{' '}
+            {lifeProfile.inflationRatePct}%.
+          </ThemedText>
+
           <View style={styles.kpiRow}>
             <Stat label="Balance now" value={formatMoney(netWorth.current, 2)} style={styles.kpiTile} />
             <Stat
@@ -595,8 +645,9 @@ export default function LogbookScreen() {
             <Card style={styles.chartCard}>
               <ThemedText type="smallBold">The compounding curve</ThemedText>
               <ThemedText type="small" themeColor="textSecondary">
-                {formatMoney(weekly)}/week invested at a {Math.round(EDUCATION_RETURN * 100)}% average
-                annual return ≈ {formatMoney(educationFinal)} after {EDUCATION_YEARS} years.
+                {formatMoney(weekly)}/week invested at a {LONG_RUN_MARKET_RETURN_PCT}% average annual return ≈{' '}
+                {formatMoney(educationFinal)} after {horizonNote}
+                {todaysDollars ? ', in today’s dollars' : ''}.
               </ThemedText>
               <View style={styles.weeklyChips}>
                 {WEEKLY_OPTIONS.map((option) => (
@@ -610,7 +661,7 @@ export default function LogbookScreen() {
               </View>
               <ExpandableChart
                 title="The compounding curve"
-                subtitle={`${formatMoney(weekly)}/week at ${Math.round(EDUCATION_RETURN * 100)}% average annual return`}
+                subtitle={`${formatMoney(weekly)}/week at ${LONG_RUN_MARKET_RETURN_PCT}% through ${horizonNote}`}
                 renderExpanded={() => (
                   <>
                     <LineChart
@@ -620,10 +671,10 @@ export default function LogbookScreen() {
                     <ChartValueTable
                       columns={['Year', 'Balance', 'Contributed']}
                       highlightLast
-                      rows={education.map((point, index) => [
+                      rows={education.map((point) => [
                         point.label,
                         formatMoney(point.value),
-                        formatMoney(weekly * 52 * (index + 1)),
+                        formatMoney(point.contributed),
                       ])}
                     />
                   </>

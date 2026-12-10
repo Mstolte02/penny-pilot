@@ -510,10 +510,18 @@ export function projectSavings(input: {
   plannedExpenses: SavingsConfig['plannedExpenses'];
   recurringExpenses: SavingsConfig['recurringExpenses'];
   apyMonthly?: number;
+  /**
+   * Annual growth applied to both monthly paces, from the career income curve.
+   * 0, omitted, or non-finite keeps the contribution flat.
+   */
+  paceGrowthAnnual?: number;
 }) {
   const [year, monthNumber] = input.startDate.split('-').map(Number);
   const points: { month: string; budgeted: number; actual: number; planned: number | null }[] = [];
   const rate = input.apyMonthly ?? 0;
+  const annualGrowth =
+    input.paceGrowthAnnual != null && Number.isFinite(input.paceGrowthAnnual) ? input.paceGrowthAnnual : 0;
+  const monthlyGrowth = annualGrowth === 0 ? 0 : Math.pow(1 + annualGrowth, 1 / 12) - 1;
   let budgeted = input.startBalance;
   let actual = input.startBalance;
 
@@ -523,8 +531,9 @@ export function projectSavings(input: {
 
     if (index > 0) {
       const recurring = recurringForMonth(input.recurringExpenses, month);
-      budgeted = budgeted * (1 + rate) + input.budgetedMonthly - recurring;
-      actual = actual * (1 + rate) + input.actualMonthly - recurring;
+      const paceScale = monthlyGrowth === 0 ? 1 : Math.pow(1 + monthlyGrowth, index);
+      budgeted = budgeted * (1 + rate) + input.budgetedMonthly * paceScale - recurring;
+      actual = actual * (1 + rate) + input.actualMonthly * paceScale - recurring;
     }
 
     const planned = input.plannedExpenses
@@ -561,6 +570,111 @@ export function monthlyMortgagePayment(
   const insurance = mortgage.homeInsuranceYearly / 12;
 
   return principalAndInterest + tax + insurance;
+}
+
+/** Monthly interest rate from an APR expressed as a percent (6.5 means 6.5%). */
+export function monthlyLoanRate(aprPct: number): number {
+  if (!Number.isFinite(aprPct) || aprPct <= 0) return 0;
+  return aprPct / 100 / 12;
+}
+
+/** Level payment that amortizes `balance` over `termMonths` at `aprPct`. */
+export function levelPayment(balance: number, aprPct: number, termMonths: number): number {
+  if (!Number.isFinite(balance) || balance <= 0 || !Number.isFinite(termMonths) || termMonths <= 0) return 0;
+  const rate = monthlyLoanRate(aprPct);
+  if (rate === 0) return balance / termMonths;
+  return (balance * rate) / (1 - Math.pow(1 + rate, -termMonths));
+}
+
+/**
+ * Months until `monthlyPayment` pays off `balance`. Null when the payment does not
+ * cover interest, so the balance would never fall.
+ */
+export function remainingAmortizationMonths(
+  balance: number,
+  aprPct: number,
+  monthlyPayment: number
+): number | null {
+  if (!Number.isFinite(balance) || balance <= 0) return 0;
+  if (!Number.isFinite(monthlyPayment) || monthlyPayment <= 0) return null;
+  const rate = monthlyLoanRate(aprPct);
+  if (rate === 0) return Math.ceil(balance / monthlyPayment);
+  if (monthlyPayment <= balance * rate + 1e-8) return null;
+  const months = -Math.log(1 - (rate * balance) / monthlyPayment) / Math.log(1 + rate);
+  if (!Number.isFinite(months) || months < 0) return null;
+  return Math.ceil(months - 1e-8);
+}
+
+export type LoanPathMonth = {
+  month: number;
+  interest: number;
+  payment: number;
+  balance: number;
+  savings: number;
+};
+
+/**
+ * Walks one loan month by month. `extraTo` sends the extra dollar to the balance
+ * (`loan`) or to a savings balance compounded at `savingsApyPct` (`savings`).
+ * Once the loan is gone, the scheduled payment joins the savings balance.
+ */
+export function simulateLoanPath(input: {
+  balance: number;
+  aprPct: number;
+  monthlyPayment: number;
+  extraMonthly: number;
+  extraTo: 'loan' | 'savings';
+  savingsApyPct: number;
+  horizonMonths: number;
+}): {
+  months: LoanPathMonth[];
+  payoffMonth: number | null;
+  totalInterest: number;
+  endingBalance: number;
+  endingSavings: number;
+} {
+  const horizon = Math.max(0, Math.min(600, Math.round(input.horizonMonths)));
+  const loanRate = monthlyLoanRate(input.aprPct);
+  const savingsRate = monthlyLoanRate(input.savingsApyPct);
+  const minimum = Math.max(0, Number.isFinite(input.monthlyPayment) ? input.monthlyPayment : 0);
+  const extra = Math.max(0, Number.isFinite(input.extraMonthly) ? input.extraMonthly : 0);
+  let balance = Math.max(0, Number.isFinite(input.balance) ? input.balance : 0);
+  let savings = 0;
+  let totalInterest = 0;
+  let payoffMonth: number | null = balance <= 0.005 ? 0 : null;
+  const months: LoanPathMonth[] = [];
+
+  for (let month = 1; month <= horizon; month += 1) {
+    const scheduled = input.extraTo === 'loan' ? minimum + extra : minimum;
+    let towardSavings = input.extraTo === 'savings' ? extra : 0;
+    let interest = 0;
+    let payment = 0;
+
+    if (balance <= 0.005) {
+      towardSavings += scheduled;
+      balance = 0;
+    } else {
+      interest = balance * loanRate;
+      const due = balance + interest;
+      payment = Math.min(scheduled, due);
+      balance = Math.max(0, due - payment);
+      towardSavings += Math.max(0, scheduled - payment);
+      totalInterest += interest;
+      if (balance <= 0.005 && payoffMonth == null) payoffMonth = month;
+    }
+
+    savings = savings * (1 + savingsRate) + towardSavings;
+    months.push({ month, interest, payment, balance, savings });
+  }
+
+  const last = months[months.length - 1];
+  return {
+    months,
+    payoffMonth,
+    totalInterest,
+    endingBalance: last?.balance ?? balance,
+    endingSavings: last?.savings ?? savings,
+  };
 }
 
 export function cashNeeded(homePrice: number, downPaymentPct: number, closingRate: number) {

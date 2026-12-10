@@ -17,7 +17,15 @@ import {
 } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
 import { Spacing } from '@/constants/theme';
+import {
+  lifetimePlanSummary,
+  liquidCash,
+  observedMonthlyIncome,
+  planObligationTotals,
+  readRunway,
+} from '@/domain/lifetime-utility';
 import { formatMoney, monthKey, safeToSpendToday, todayLocal, uniqueMonths } from '@/domain/mobile-finance';
+import { lifetimeUtilityBadges } from '@/domain/obligations';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { useTheme } from '@/hooks/use-theme';
 import { planFromLines, useFinance } from '@/services/finance-store';
@@ -105,7 +113,7 @@ function TaxiingPenny({ expression }: { expression: 'celebrating' | 'onTrack' })
 export default function HangarScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const { transactions, planLines, goals, cancelFlags, resolvedReviewIds } = useFinance();
+  const { transactions, planLines, goals, cancelFlags, resolvedReviewIds, lifeProfile, bankAccounts } = useFinance();
   const [streak, setStreak] = useState(1);
 
   useEffect(() => {
@@ -147,7 +155,27 @@ export default function HangarScreen() {
       cancelsFlagged * 20 +
       (onPace ? 35 : 0);
 
+    const totals = planObligationTotals(planLines);
+    const summary = lifetimePlanSummary({
+      profile: lifeProfile,
+      observedMonthlyIncome: observedMonthlyIncome(transactions, now),
+      fixedObligations: totals.fixedObligations,
+      flexibleBudget: totals.flexibleBudget,
+    });
+    const runway = readRunway(liquidCash(bankAccounts).amount, totals.fixedObligations);
+    const lifetimeWings: Wing[] = lifetimeUtilityBadges({
+      floorSecured: summary.floorSecured,
+      runwayMonths: runway.months,
+    }).map((badge) => ({
+      id: badge.id,
+      icon: badge.id === 'floor-secured' ? 'shield-checkmark' : 'hourglass-outline',
+      title: badge.title,
+      requirement: badge.requirement,
+      unlocked: badge.unlocked,
+    }));
+
     const wings: Wing[] = [
+      ...lifetimeWings,
       {
         id: 'first-flight',
         icon: 'airplane',
@@ -207,7 +235,7 @@ export default function HangarScreen() {
     ];
 
     return { xp, wings, safe, onPace, noSpendDays };
-  }, [transactions, planLines, goals, cancelFlags, resolvedReviewIds]);
+  }, [transactions, planLines, goals, cancelFlags, resolvedReviewIds, lifeProfile, bankAccounts]);
 
   const { current, next, progress } = rankFor(view.xp);
   const unlockedCount = view.wings.filter((wing) => wing.unlocked).length;

@@ -1,0 +1,438 @@
+import { useState } from 'react';
+import { StyleSheet, Modal, KeyboardAvoidingView, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
+
+import { PennyBadge, PillButton, SpeechBubble, ToggleChip } from '@/components/penny-ui';
+import { ThemedText } from '@/components/themed-text';
+import { Radius, Spacing } from '@/constants/theme';
+import { formatMoney } from '@/domain/mobile-finance';
+import { useTheme } from '@/hooks/use-theme';
+import type { ForecastMethod, GoalMode, PlanLine } from '@/services/finance-store';
+
+// Plain names for the forecast methods. The math (3/6/9/12-month averages and an
+// exponentially weighted average) stays behind the scenes.
+const METHOD_OPTIONS: { label: string; value: ForecastMethod; description: string }[] = [
+  {
+    label: 'Short term',
+    value: 'avg3',
+    description: 'Based on your last few months. Picks up changes quickly.',
+  },
+  {
+    label: 'Medium term',
+    value: 'avg6',
+    description: 'Based on about the last half year. A good fit for most lines.',
+  },
+  {
+    label: 'Long term',
+    value: 'avg9',
+    description: 'Based on most of the past year. One odd month barely moves it.',
+  },
+  {
+    label: 'Annual',
+    value: 'avg12',
+    description: 'Based on a full year, so seasonal costs like holidays even out.',
+  },
+  {
+    label: 'Momentum',
+    value: 'ewma',
+    description: 'Follows where your spending is heading. Recent months count most.',
+  },
+];
+
+export function methodLabel(method: ForecastMethod) {
+  return METHOD_OPTIONS.find((option) => option.value === method)?.label ?? 'Medium term';
+}
+
+
+export type GoalEditorDraft = {
+  id?: string;
+  name: string;
+  target: string;
+  current: string;
+  monthlyTarget: string;
+  targetDate: string;
+  mode: GoalMode;
+};
+
+export type PlannedExpenseDraft = {
+  id?: string;
+  name: string;
+  date: string;
+  amount: string;
+};
+
+export function MoveConfirmModal({
+  amount,
+  from,
+  to,
+  onClose,
+  onConfirm,
+}: {
+  amount: number | null;
+  from: string | null;
+  to: string | null;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const theme = useTheme();
+
+  return (
+    <Modal visible={amount !== null} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.modalOverlay}>
+        <View
+          style={[
+            styles.methodSheet,
+            { backgroundColor: theme.backgroundElement, borderColor: theme.borderStrong },
+          ]}>
+          <View style={styles.confirmHead}>
+            <PennyBadge expression="thinking" size={58} animated={false} />
+            <View style={styles.destinationCopy}>
+              <ThemedText type="section">Move {formatMoney(amount ?? 0)}?</ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">
+                {from} → {to}
+              </ThemedText>
+            </View>
+          </View>
+          <SpeechBubble expression="thinking">
+            Your call. I just want to double-check before I move it.
+          </SpeechBubble>
+          <View style={styles.addActions}>
+            <PillButton tone="primary" onPress={onConfirm}>
+              Confirm move
+            </PillButton>
+            <PillButton onPress={onClose}>Cancel</PillButton>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+export function GoalEditorModal({
+  draft,
+  onChange,
+  onClose,
+  onSave,
+}: {
+  draft: GoalEditorDraft | null;
+  onChange: (draft: GoalEditorDraft | null) => void;
+  onClose: () => void;
+  onSave: () => void;
+}) {
+  const theme = useTheme();
+  const update = (patch: Partial<GoalEditorDraft>) => {
+    if (!draft) return;
+    onChange({ ...draft, ...patch });
+  };
+
+  return (
+    <Modal visible={draft !== null} transparent animationType="fade" onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.modalKeyboard}>
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.methodSheet,
+              { backgroundColor: theme.backgroundElement, borderColor: theme.borderStrong },
+            ]}>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.modalScrollBody}>
+              <ThemedText type="section">{draft?.id ? 'Edit goal' : 'Add goal'}</ThemedText>
+              <BudgetEditorField label="Name" value={draft?.name ?? ''} onChangeText={(value) => update({ name: value })} />
+              <BudgetEditorField
+                label="Current saved"
+                value={draft?.current ?? ''}
+                onChangeText={(value) => update({ current: value })}
+                keyboardType="numeric"
+              />
+              <BudgetEditorField
+                label="Goal amount"
+                value={draft?.target ?? ''}
+                onChangeText={(value) => update({ target: value })}
+                keyboardType="numeric"
+              />
+              <BudgetEditorField
+                label="Monthly plan"
+                value={draft?.monthlyTarget ?? ''}
+                onChangeText={(value) => update({ monthlyTarget: value })}
+                keyboardType="numeric"
+              />
+              <BudgetEditorField
+                label="Need-by month"
+                value={draft?.targetDate ?? ''}
+                onChangeText={(value) => update({ targetDate: value })}
+                placeholder="YYYY-MM"
+              />
+              <View style={styles.chips}>
+                <ToggleChip
+                  label="Track arrival"
+                  selected={draft?.mode === 'track'}
+                  onPress={() => update({ mode: 'track' })}
+                />
+                <ToggleChip
+                  label="Need by date"
+                  selected={draft?.mode === 'deadline'}
+                  onPress={() => update({ mode: 'deadline' })}
+                />
+              </View>
+              <View style={styles.addActions}>
+                <PillButton tone="primary" onPress={onSave}>Save goal</PillButton>
+                <PillButton onPress={onClose}>Cancel</PillButton>
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+export function PlannedExpenseModal({
+  draft,
+  onChange,
+  onClose,
+  onSave,
+}: {
+  draft: PlannedExpenseDraft | null;
+  onChange: (draft: PlannedExpenseDraft | null) => void;
+  onClose: () => void;
+  onSave: () => void;
+}) {
+  const theme = useTheme();
+  const update = (patch: Partial<PlannedExpenseDraft>) => {
+    if (!draft) return;
+    onChange({ ...draft, ...patch });
+  };
+
+  return (
+    <Modal visible={draft !== null} transparent animationType="fade" onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.modalKeyboard}>
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.methodSheet,
+              { backgroundColor: theme.backgroundElement, borderColor: theme.borderStrong },
+            ]}>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.modalScrollBody}>
+              <ThemedText type="section">{draft?.id ? 'Edit planned expense' : 'Add planned expense'}</ThemedText>
+              <BudgetEditorField label="Name" value={draft?.name ?? ''} onChangeText={(value) => update({ name: value })} />
+              <BudgetEditorField
+                label="Date"
+                value={draft?.date ?? ''}
+                onChangeText={(value) => update({ date: value })}
+                placeholder="YYYY-MM-DD"
+              />
+              <BudgetEditorField
+                label="Amount"
+                value={draft?.amount ?? ''}
+                onChangeText={(value) => update({ amount: value })}
+                keyboardType="numeric"
+              />
+              <View style={styles.addActions}>
+                <PillButton tone="primary" onPress={onSave}>Save expense</PillButton>
+                <PillButton onPress={onClose}>Cancel</PillButton>
+              </View>
+            </ScrollView>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
+export function BudgetEditorField({
+  label,
+  value,
+  onChangeText,
+  placeholder,
+  keyboardType,
+}: {
+  label: string;
+  value: string;
+  onChangeText: (value: string) => void;
+  placeholder?: string;
+  keyboardType?: 'default' | 'numeric';
+}) {
+  const theme = useTheme();
+
+  return (
+    <View style={styles.editorField}>
+      <ThemedText type="smallBold">{label}</ThemedText>
+      <TextInput
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={theme.textSecondary}
+        keyboardType={keyboardType}
+        style={[
+          styles.editorInput,
+          { borderColor: theme.border, color: theme.text, backgroundColor: theme.background },
+        ]}
+      />
+    </View>
+  );
+}
+
+/**
+ * The flexible-amount explainer: plain-language choice between n-month averages
+ * and EWMA. This stays visible for budget category tuning; savings projections
+ * choose their model behind the scenes.
+ */
+export function MethodModal({
+  line,
+  onClose,
+  onPick,
+  preview,
+}: {
+  line: PlanLine | null;
+  onClose: () => void;
+  onPick: (method: ForecastMethod) => void;
+  preview: (method: ForecastMethod) => number;
+}) {
+  const theme = useTheme();
+  // The modal is keyed by line id, so initial state resets per line.
+  const [selected, setSelected] = useState<ForecastMethod>(line?.method ?? 'avg6');
+
+  return (
+    <Modal visible={line !== null} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.modalOverlay}>
+        <View
+          style={[
+            styles.methodSheet,
+            { backgroundColor: theme.backgroundElement, borderColor: theme.borderStrong },
+          ]}>
+          <ThemedText type="section">How should Penny set “{line?.name}”?</ThemedText>
+
+          <View style={styles.methodList}>
+            {METHOD_OPTIONS.map((option) => {
+              const on = selected === option.value;
+              return (
+                <Pressable
+                  key={option.value}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: on }}
+                  onPress={() => setSelected(option.value)}
+                  style={[
+                    styles.methodExplainer,
+                    {
+                      backgroundColor: on ? theme.backgroundElement : theme.backgroundSelected,
+                      borderColor: on ? theme.navy : theme.borderStrong,
+                    },
+                  ]}>
+                  <ThemedText type="smallBold" style={on ? { color: theme.navy } : null}>
+                    {on ? '● ' : '○ '}
+                    {option.label}
+                  </ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {option.description}
+                  </ThemedText>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <ThemedText type="small" themeColor="textSecondary">
+            {methodLabel(selected)} would budget {formatMoney(preview(selected))}/mo here.
+          </ThemedText>
+
+          <View style={styles.addActions}>
+            <PillButton tone="primary" onPress={() => onPick(selected)}>
+              Use {methodLabel(selected)}
+            </PillButton>
+            <PillButton onPress={onClose}>Cancel</PillButton>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+export function DestinationStat({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.destinationStat}>
+      <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+        {label}
+      </ThemedText>
+      <ThemedText type="money" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+        {value}
+      </ThemedText>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  addActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+  },
+  chips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+  },
+  confirmHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  destinationCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  destinationStat: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  editorField: {
+    gap: Spacing.one,
+  },
+  editorInput: {
+    borderWidth: 1,
+    borderRadius: Radius.control,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+    fontSize: 15,
+  },
+  methodExplainer: {
+    borderRadius: Radius.control,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two + 2,
+    gap: 2,
+  },
+  methodList: {
+    gap: Spacing.two,
+  },
+  methodSheet: {
+    width: '100%',
+    maxWidth: 520,
+    maxHeight: '88%',
+    borderWidth: 1,
+    borderRadius: Radius.card,
+    padding: Spacing.four,
+    gap: Spacing.three,
+  },
+  modalKeyboard: {
+    flex: 1,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(30, 24, 18, 0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: Spacing.three,
+  },
+  modalScrollBody: {
+    gap: Spacing.three,
+  },
+});

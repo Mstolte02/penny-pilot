@@ -24,6 +24,7 @@ import {
   type MobileTransaction,
 } from '@/domain/mobile-finance';
 import { env } from '@/config/env';
+import { initialSyncChoice, planConflictResolution } from '@/services/cloud-sync';
 import { appStateService, authService, bankSyncService } from '@/services';
 import { buildBankTransactions, type CategorySource } from '@/services/bank-feed';
 import { guessFromRules } from '@/services/category-rules';
@@ -593,6 +594,9 @@ export function FinanceProvider({ children }: PropsWithChildren) {
   const cloudUser = useRef<string | null>(null);
   const cloudTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastPushed = useRef<string | null>(null);
+  /** Version of the server row this phone last read or wrote. Null until the first insert. */
+  const cloudVersion = useRef<number | null>(null);
+  const conflictOpen = useRef(false);
 
   const applyCollections = useCallback((collections: Partial<Collections>) => {
     const next = { ...emptyCollections(), ...collections };
@@ -611,6 +615,16 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     for (const key of COLLECTION_KEYS) persistCollection(key, next[key] as never);
   }, []);
 
+  const restoreCloud = useCallback(async (snapshot: CloudSnapshot, savedAt: string, version: number) => {
+    applyCollections(snapshot.collections ?? {});
+    await restorePrefs(snapshot.prefs);
+    lastPushed.current = JSON.stringify(snapshot);
+    cloudVersion.current = version;
+    await AsyncStorage.setItem(CLOUD_SAVED_AT_KEY, savedAt).catch(() => undefined);
+    // The wizard may be on screen because this phone looked new. Go to the restored plan.
+    if (snapshot.prefs?.setupComplete) router.navigate('/');
+  }, [applyCollections]);
+
   const pushToCloud = useCallback(async () => {
     if (cloudTimer.current) {
       clearTimeout(cloudTimer.current);
@@ -620,10 +634,38 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     const snapshot = await buildSnapshot(latest.current);
     const body = JSON.stringify(snapshot);
     if (body === lastPushed.current) return;
-    const savedAt = await appStateService.save(snapshot);
-    lastPushed.current = body;
-    await AsyncStorage.setItem(CLOUD_SAVED_AT_KEY, savedAt).catch(() => undefined);
-  }, []);
+
+    const remember = async (updatedAt: string, version: number) => {
+      lastPushed.current = body;
+      cloudVersion.current = version;
+      await AsyncStorage.setItem(CLOUD_SAVED_AT_KEY, updatedAt).catch(() => undefined);
+    };
+
+    const write = (expectedVersion: number | null) => appStateService.save(snapshot, expectedVersion);
+    let result = await write(cloudVersion.current);
+    if (result.status === 'conflict') {
+      if (conflictOpen.current) {
+        // Another prompt is already open. Try this newer snapshot after it finishes.
+        cloudTimer.current = setTimeout(() => {
+          pushToCloud().catch(() => undefined);
+        }, CLOUD_SAVE_DELAY_MS);
+        return;
+      }
+      conflictOpen.current = true;
+      try {
+        const action = planConflictResolution(await askRestoreOrKeep(result.updatedAt), result);
+        if (action.type === 'restore') {
+          const remoteSnapshot = parseSnapshot(action.state);
+          if (remoteSnapshot) await restoreCloud(remoteSnapshot, action.updatedAt, action.version);
+          return;
+        }
+        result = await write(action.expectedVersion);
+      } finally {
+        conflictOpen.current = false;
+      }
+    }
+    if (result.status === 'saved') await remember(result.updatedAt, result.version);
+  }, [restoreCloud]);
 
   /** Lines up local data with the account when a user signs in (or opens the app signed in). */
   const reconcileWithCloud = useCallback(
@@ -637,43 +679,29 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       const remote = await appStateService.load();
       const localSavedAt = await AsyncStorage.getItem(CLOUD_SAVED_AT_KEY).catch(() => null);
       const localHasData = await hasUserData(latest.current);
-
-      const restore = async (snapshot: CloudSnapshot, savedAt: string) => {
-        applyCollections(snapshot.collections ?? {});
-        await restorePrefs(snapshot.prefs);
-        lastPushed.current = JSON.stringify(snapshot);
-        await AsyncStorage.setItem(CLOUD_SAVED_AT_KEY, savedAt).catch(() => undefined);
-        // The wizard may be on screen because this phone looked new. Go to the restored plan.
-        if (snapshot.prefs?.setupComplete) router.navigate('/');
-      };
-
       const remoteSnapshot = remote ? parseSnapshot(remote.state) : null;
       let choice: 'restore' | 'push' = 'push';
       if (remote && remoteSnapshot) {
-        if (!localHasData) {
-          choice = 'restore';
-        } else if (owner === userId) {
-          // This phone has saved for this user before: the newer copy wins.
-          const remoteIsNewer = !localSavedAt || remote.updatedAt > localSavedAt;
-          choice = remoteIsNewer ? 'restore' : 'push';
-          // On the web, replacing the account's plan is a confirm, not a silent overwrite.
-          if (choice === 'push' && Platform.OS === 'web') {
-            choice = await askRestoreOrKeep(remote.updatedAt);
-          }
-        } else {
-          choice = await askRestoreOrKeep(remote.updatedAt);
-        }
+        const decided = initialSyncChoice({
+          localHasData,
+          sameOwner: owner === userId,
+          localSavedAt,
+          remoteUpdatedAt: remote.updatedAt,
+          confirmOnWebPush: Platform.OS === 'web',
+        });
+        choice = decided === 'ask' ? await askRestoreOrKeep(remote.updatedAt) : decided;
       }
 
       await AsyncStorage.setItem(DATA_OWNER_KEY, userId).catch(() => undefined);
       cloudUser.current = userId;
+      cloudVersion.current = remote?.version ?? null;
       if (choice === 'restore' && remote && remoteSnapshot) {
-        await restore(remoteSnapshot, remote.updatedAt);
+        await restoreCloud(remoteSnapshot, remote.updatedAt, remote.version);
       } else if (localHasData) {
         await pushToCloud();
       }
     },
-    [applyCollections, pushToCloud]
+    [applyCollections, pushToCloud, restoreCloud]
   );
 
   useEffect(() => {
@@ -683,6 +711,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       if (cancelled) return;
       if (!userId) {
         cloudUser.current = null;
+        cloudVersion.current = null;
         return;
       }
       if (cloudUser.current === userId) return;
@@ -729,6 +758,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
 
   const clearLocal = useCallback(async () => {
     cloudUser.current = null;
+    cloudVersion.current = null;
     await clearFinanceData();
     await AsyncStorage.multiRemove(PER_USER_KEYS).catch(() => undefined);
     lastPushed.current = null;
@@ -745,6 +775,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
         await pushToCloud();
       }
       cloudUser.current = null;
+      cloudVersion.current = null;
       await authService.signOut();
       await clearLocal();
     },

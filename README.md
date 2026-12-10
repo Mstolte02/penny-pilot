@@ -73,5 +73,5 @@ npx tsc --noEmit
 1. Create the Nhost Starter project and apply `nhost/` (see `docs/nhost-setup.md`).
 2. Configure Apple and Google in Nhost Auth.
 3. Set the Plaid secrets and connect the GitHub repo so Functions deploy.
-4. Put the Nhost public env vars on Vercel and EAS.
+4. Put the Nhost public env vars on Vercel Production and on the EAS development, preview, and production environments. `EXPO_PUBLIC_DATA_SOURCE` is already in `eas.json`. The subdomain and region stay in EAS, not in git.
 5. Add an Expo development build for native Plaid Link.

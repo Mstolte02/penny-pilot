@@ -7,15 +7,23 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
+      "environment": "development",
       "ios": {
         "simulator": true
+      },
+      "env": {
+        "EXPO_PUBLIC_DATA_SOURCE": "nhost"
       }
     },
     "development-device": {
       "developmentClient": true,
       "distribution": "internal",
+      "environment": "development",
       "ios": {
         "simulator": false
+      },
+      "env": {
+        "EXPO_PUBLIC_DATA_SOURCE": "nhost"
       }
     },
     "preview": {

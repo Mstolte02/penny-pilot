@@ -38,6 +38,15 @@ import {
   savePkceVerifier,
   takePkceVerifier,
 } from '@/services/nhost-client';
+import {
+  INSERT_APP_STATE,
+  isUniqueViolation,
+  LOAD_APP_STATE,
+  resultFromUpdate,
+  SAVE_APP_STATE,
+  versionFrom,
+  type SaveResult,
+} from '@/services/cloud-sync';
 import { drainSync, type SyncPage } from '@/services/sync-pages';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -657,22 +666,50 @@ export const nhostAppStateService: AppStateService = {
     return onNhostUser(callback);
   },
   async load() {
-    const data = await graphql<{ user_app_state: { state: unknown; updated_at: string }[] }>(
-      `query State { user_app_state(limit: 1) { state updated_at } }`
+    const data = await graphql<{ user_app_state: { state: unknown; updated_at: string; version: unknown }[] }>(
+      LOAD_APP_STATE
     );
     const row = data.user_app_state[0];
-    return row ? { state: row.state, updatedAt: row.updated_at } : null;
+    if (!row) return null;
+    return { state: row.state, updatedAt: row.updated_at, version: versionFrom(row.version) };
   },
-  async save(state) {
-    const data = await graphql<{ insert_user_app_state_one: { updated_at: string } }>(
-      `mutation Save($state: jsonb!) {
-        insert_user_app_state_one(
-          object: { state: $state }
-          on_conflict: { constraint: user_app_state_pkey, update_columns: [state] }
-        ) { updated_at }
-      }`,
-      { state }
-    );
-    return data.insert_user_app_state_one.updated_at;
+  async save(state, expectedVersion) {
+    if (expectedVersion == null) return insertAppState(state);
+    const data = await graphql<{
+      update_user_app_state: { affected_rows: number; returning: { updated_at: string; version: unknown }[] };
+    }>(SAVE_APP_STATE, { state, expectedVersion });
+    const updated = data.update_user_app_state;
+    if (updated.affected_rows === 1) {
+      const row = updated.returning[0];
+      if (row) {
+        return { status: 'saved' as const, updatedAt: row.updated_at, version: versionFrom(row.version) };
+      }
+      const reread = await this.load();
+      if (!reread) throw new Error('Could not save your plan.');
+      return { status: 'saved' as const, updatedAt: reread.updatedAt, version: reread.version };
+    }
+    const current = await this.load();
+    const missed = resultFromUpdate(0, undefined, current);
+    if (missed.status === 'missing') return insertAppState(state);
+    return missed;
   },
 };
+
+async function insertAppState(state: unknown): Promise<SaveResult> {
+  const existing = await nhostAppStateService.load();
+  if (existing) return { status: 'conflict', ...existing };
+  try {
+    const data = await graphql<{ insert_user_app_state_one: { updated_at: string; version: unknown } | null }>(
+      INSERT_APP_STATE,
+      { state }
+    );
+    const row = data.insert_user_app_state_one;
+    if (!row) throw new Error('Could not save your plan.');
+    return { status: 'saved', updatedAt: row.updated_at, version: versionFrom(row.version) };
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+    const current = await nhostAppStateService.load();
+    if (!current) throw error;
+    return { status: 'conflict', ...current };
+  }
+}

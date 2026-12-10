@@ -103,6 +103,10 @@ export function requireNhost() {
 export async function graphql<T>(query: string, variables?: Record<string, unknown>): Promise<T> {
   const client = requireNhost();
   const response = await client.graphql.request<T>({ query, variables });
+  const errors = response.body.errors;
+  if (errors?.length) {
+    throw new Error(errors.map((error) => error.message).join('; '));
+  }
   if (!response.body.data) throw new Error('Empty response from Nhost.');
   return response.body.data;
 }

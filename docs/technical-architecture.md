@@ -36,7 +36,7 @@ V1 providers:
 - Apple
 - Google
 
-Every finance table is scoped to `X-Hasura-User-Id` by Hasura permissions. `plan_tier` is not in the profile update columns. Entitlements are select-only. Consent rows are insert-only, with `version` and `created_at` set on the server. `user_app_state.updated_at` is set by a database trigger.
+Every finance table is scoped to `X-Hasura-User-Id` by Hasura permissions. `plan_tier` is not in the profile update columns. Entitlements are select-only. Consent rows are insert-only, with `version` and `created_at` set on the server. `user_app_state.updated_at` is set by a database trigger, and `user_app_state.version` increments on each update so a save must match the version the device read.
 
 ### Plaid
 

@@ -12,7 +12,8 @@ signingKey = "{{ secrets.NHOST_JWT_PRIVATE_KEY }}"
 type = "RS256"
 
 [hasura.settings]
-corsDomain = ['*']
+# No Origin header (native apps) is still served. Browsers must send one of these.
+corsDomain = ['https://penny-pilot.net', 'http://localhost:8081', 'http://127.0.0.1:8081']
 devMode = false
 enableAllowList = false
 enableConsole = true
@@ -40,7 +41,15 @@ mode = 'disabled'
 
 [auth.redirections]
 clientUrl = 'https://penny-pilot.net'
-allowedUrls = ['https://penny-pilot.net', 'https://*.vercel.app', 'http://localhost:8081', 'pennypilot://auth/callback']
+allowedUrls = [
+  'https://penny-pilot.net',
+  'https://penny-pilot.net/auth/callback',
+  'http://localhost:8081',
+  'http://localhost:8081/auth/callback',
+  'http://127.0.0.1:8081',
+  'http://127.0.0.1:8081/auth/callback',
+  'pennypilot://auth/callback',
+]
 
 [auth.signUp]
 enabled = true

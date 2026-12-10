@@ -1,7 +1,7 @@
 import type { Request, Response } from 'express';
 
 import { adminGraphql } from './_shared/graphql';
-import { fail, handleOptions, json, requireUser } from './_shared/http';
+import { fail, guardRequest, HttpError, json, requireUser } from './_shared/http';
 import {
   encryptAccessToken,
   PENDING_REMOVAL_CURSOR,
@@ -61,11 +61,11 @@ async function storeItem(row: Record<string, unknown>) {
 }
 
 export default async function plaidExchangePublicToken(req: Request, res: Response) {
-  if (handleOptions(req, res)) return;
+  if (guardRequest(req, res)) return;
   try {
     const user = requireUser(req);
     const publicToken = (req.body as { publicToken?: unknown } | undefined)?.publicToken;
-    if (!publicToken || typeof publicToken !== 'string') throw new Error('Missing Plaid public token.');
+    if (!publicToken || typeof publicToken !== 'string') throw new HttpError(400, 'Missing Plaid public token.');
 
     const exchanged = await plaidFetch<{ access_token: string; item_id: string }>('/item/public_token/exchange', {
       public_token: publicToken,
@@ -139,7 +139,8 @@ export default async function plaidExchangePublicToken(req: Request, res: Respon
         await removeAccessToken(exchanged.access_token);
       } catch {
         await keepForRemoval();
-        throw new Error(
+        throw new HttpError(
+          409,
           `${institution.institution.name} is already connected. Penny could not close the extra link just now, so it saved that token and will remove it on the next sync.`
         );
       }
@@ -156,7 +157,8 @@ export default async function plaidExchangePublicToken(req: Request, res: Respon
         } catch {
           await keepForRemoval();
         }
-        throw new Error(
+        throw new HttpError(
+          409,
           `${institution.institution.name} never finished connecting, and Penny could not replace it just now. Try again in a minute.`
         );
       }

@@ -4,25 +4,21 @@ Apple and Google sign-in go through Nhost Auth. Use `docs/nhost-setup.md` for th
 
 ## Current App Values
 
-- Supabase URL: `https://mvoanryyhhswrxhedbtl.supabase.co`
+- Nhost subdomain: `hmkyetqzfjnivqsakqfh`
+- Nhost region: `us-east-1`
 - App scheme: `pennypilot`
 - Local web callback: `http://localhost:8081/auth/callback`
-- Native callback: `pennypilot://auth/callback`
-- Supabase OAuth callback for provider dashboards: `https://mvoanryyhhswrxhedbtl.supabase.co/auth/v1/callback`
+- Production web callback: `https://penny-pilot.net/auth/callback`
+- Native callback (the exact URL the app sends, including on an iOS dev build): `pennypilot://auth/callback`
+- Google redirect URI in Google Cloud: `https://hmkyetqzfjnivqsakqfh.auth.us-east-1.nhost.run/v1/signin/provider/google/callback`
+- Apple return URL: `https://hmkyetqzfjnivqsakqfh.auth.us-east-1.nhost.run/v1/signin/provider/apple/callback`
+- Apple Services ID domain: `hmkyetqzfjnivqsakqfh.auth.us-east-1.nhost.run`
 
-## Supabase URL Configuration
+The deleted Supabase project is not a callback host. A dev build pointed at it fails with a hostname error.
 
-In Supabase:
+## Nhost redirect allow-list
 
-1. Open **Authentication**.
-2. Open **URL Configuration**.
-3. Set **Site URL** for local development:
-   - `http://localhost:8081`
-4. Add redirect URLs:
-   - `http://localhost:8081/auth/callback`
-   - `pennypilot://auth/callback`
-
-When we add EAS development builds and production domains, add those callback URLs too.
+`nhost/nhost.toml` already allows the callbacks above, plus `http://127.0.0.1:8081/auth/callback`. Deploy that file (Git or `nhost up cloud`) so the running project matches it. Preview `*.vercel.app` URLs are not allowed.
 
 ## Google Provider
 
@@ -32,20 +28,15 @@ In Google Cloud:
 2. Configure OAuth consent screen.
 3. Create OAuth credentials for a web application.
 4. Add authorized redirect URI:
-   - `https://mvoanryyhhswrxhedbtl.supabase.co/auth/v1/callback`
+   - `https://hmkyetqzfjnivqsakqfh.auth.us-east-1.nhost.run/v1/signin/provider/google/callback`
 5. Copy the Google Client ID and Client Secret.
 
-In Supabase:
-
-1. Open **Authentication > Providers > Google**.
-2. Enable Google.
-3. Paste the Google Client ID and Client Secret.
-4. Save.
+In Nhost (**Settings → Secrets**), set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. `nhost.toml` turns the Google provider on and reads those secrets. Also add `https://hmkyetqzfjnivqsakqfh.auth.us-east-1.nhost.run` as an authorized JavaScript origin on the Google client.
 
 ## Apple Provider
 
-The app code is already complete — `signInWithApple` uses the same Supabase PKCE browser
-flow as Google (`src/services/supabase-services.ts`), so this is configuration only.
+The app code is already complete — `signInWithApple` uses the same Nhost PKCE browser
+flow as Google (`src/services/nhost-services.ts`), so this is configuration only.
 App Store guideline 4.8 requires Sign in with Apple to *work* (not just render a button)
 in any build that offers Google sign-in, so finish this before submitting to review.
 
@@ -58,8 +49,8 @@ in any build that offers Google sign-in, so finish this before submitting to rev
    (must differ from the App ID), description "Penny Pilot Sign In" → Register.
 3. Open the new Services ID → check **Sign in with Apple** → **Configure**:
    - Primary App ID: `com.pennypilot.finance`
-   - Domains: `mvoanryyhhswrxhedbtl.supabase.co`
-   - Return URLs: `https://mvoanryyhhswrxhedbtl.supabase.co/auth/v1/callback`
+   - Domains: `hmkyetqzfjnivqsakqfh.auth.us-east-1.nhost.run`
+   - Return URLs: `https://hmkyetqzfjnivqsakqfh.auth.us-east-1.nhost.run/v1/signin/provider/apple/callback`
    - Save.
 4. **Private key:** **Keys** → **+** → name "Penny Pilot SIWA" → check
    **Sign in with Apple** → Configure → Primary App ID `com.pennypilot.finance` →
@@ -80,35 +71,27 @@ node scripts/generate-apple-client-secret.mjs \
   --services-id com.pennypilot.finance.web
 ```
 
-⚠️ **The secret expires after 180 days (Apple's maximum).** Set a calendar reminder to
-re-run the script and update Supabase before then — expiry fails silently as broken
-Apple sign-in. (Never paste the `.p8` into a web-based JWT generator; it's the private
-key to your sign-in identity.)
+Nhost does not use that JWT. Put the `.p8` itself in the `APPLE_PRIVATE_KEY` secret (include the BEGIN/END lines), and set `APPLE_CLIENT_ID` (the Services ID), `APPLE_TEAM_ID`, and `APPLE_KEY_ID`. `nhost.toml` enables Apple and reads those secrets. The JWT script is only a fallback if a dashboard ever asks for a client secret. Never paste the `.p8` into a web-based JWT generator.
 
-### Supabase dashboard
-
-1. Open **Authentication → Providers → Apple** and enable it.
-2. **Client IDs:** `com.pennypilot.finance.web,com.pennypilot.finance` (the Services ID
-   first — that's what the browser flow presents; the bundle ID is included so a future
-   native `expo-apple-authentication` flow works without reconfiguring).
-3. **Secret Key (for OAuth):** paste the JWT from the script.
-4. Save, then test on web (`/auth` → Continue with Apple) and in an EAS dev build.
+Test on the web (`/setup` or `/auth` → Continue with Apple) and in an iOS development build.
 
 Note: users may choose Apple's **Hide My Email**, so `profiles.email` can be a
 `@privaterelay.appleid.com` address — the app treats it like any other email.
 
 ## App Mode Switch
 
-The app currently stays in mock mode:
+Local demo mode stays on mock data and does not call Nhost:
 
 ```bash
 EXPO_PUBLIC_DATA_SOURCE=mock
 ```
 
-After Google provider setup works, switch to:
+The iOS dev build, preview, production, and penny-pilot.net use:
 
 ```bash
-EXPO_PUBLIC_DATA_SOURCE=supabase
+EXPO_PUBLIC_DATA_SOURCE=nhost
+EXPO_PUBLIC_NHOST_SUBDOMAIN=hmkyetqzfjnivqsakqfh
+EXPO_PUBLIC_NHOST_REGION=us-east-1
 ```
 
-Then restart the Expo dev server so the env value is reloaded.
+Restart the Expo dev server after changing `.env` so the values reload. `docs/nhost-setup.md` lists the Nhost secrets and the allow-list in `nhost/nhost.toml`.

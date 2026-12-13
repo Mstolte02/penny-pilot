@@ -30,6 +30,7 @@ import { useConsent } from '@/hooks/use-consent';
 import { useThemePreference, type ThemePreference } from '@/hooks/theme-preference';
 import { authService } from '@/services';
 import { useFinance } from '@/services/finance-store';
+import { userFacingError } from '@/services/user-facing-error';
 
 const APPEARANCE_OPTIONS: { label: string; value: ThemePreference }[] = [
   { label: 'System', value: 'system' },
@@ -176,7 +177,7 @@ export default function AccountScreen() {
       })
       .catch((error: unknown) => {
         if (!mounted) return;
-        setStatus(error instanceof Error ? error.message : "Couldn't check whether you're signed in.");
+        setStatus(userFacingError(error, "Couldn't check whether you're signed in."));
       });
 
     return () => {
@@ -198,7 +199,7 @@ export default function AccountScreen() {
       // Land any consent captured before authentication into the server audit trail.
       await syncConsentToServer();
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Sign-in didn't go through.");
+      setStatus(userFacingError(error, "Sign-in didn't go through."));
     } finally {
       setBusy(false);
     }
@@ -224,7 +225,7 @@ export default function AccountScreen() {
           ]
         );
       } else {
-        setStatus(error instanceof Error ? error.message : "Sign-out didn't go through.");
+        setStatus(userFacingError(error, "Sign-out didn't go through."));
       }
     } finally {
       setBusy(false);

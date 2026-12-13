@@ -1,409 +1,466 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { Animated, Easing, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
-import { FadeInUp } from '@/components/penny-motion';
-import {
-  Card,
-  PANEL_BOTTOM_INSET,
-  PennyBadge,
-  Pill,
-  PillButton,
-  ProgressBar,
-  Screen,
-  SpeechBubble,
-} from '@/components/penny-ui';
+import { Card, PANEL_BOTTOM_INSET, PillButton, Screen } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
-import { Spacing } from '@/constants/theme';
+import { BUDGET_STYLE_KEY } from '@/constants/penny-voice';
+import { Radius, Spacing } from '@/constants/theme';
+import type { BudgetStyle } from '@/domain/finance';
 import {
-  lifetimePlanSummary,
-  liquidCash,
-  observedMonthlyIncome,
-  planObligationTotals,
-  readRunway,
-} from '@/domain/lifetime-utility';
-import { formatMoney, monthKey, safeToSpendToday, todayLocal, uniqueMonths } from '@/domain/mobile-finance';
-import { lifetimeUtilityBadges } from '@/domain/obligations';
-import { useReducedMotion } from '@/hooks/use-reduced-motion';
+  HANGAR_TOOLS_KEY,
+  hangarTiles,
+  hangarXp,
+  type HangarToolId,
+} from '@/domain/hangar-tools';
 import { useTheme } from '@/hooks/use-theme';
-import { planFromLines, useFinance } from '@/services/finance-store';
+import { useFinance, type PlanLine } from '@/services/finance-store';
 
-const STREAK_KEY = 'penny.hangar.streak.v1';
-
-type Wing = {
-  id: string;
-  icon: keyof typeof Ionicons.glyphMap;
-  title: string;
-  requirement: string;
-  unlocked: boolean;
-};
-
-type Rank = { name: string; minXp: number };
-
-/** Pilot ranks. Thresholds are tuned so a real month of use reaches First Officer. */
-const RANKS: Rank[] = [
-  { name: 'Cadet', minXp: 0 },
-  { name: 'First Officer', minXp: 150 },
-  { name: 'Captain', minXp: 400 },
-  { name: 'Squadron Leader', minXp: 800 },
-  { name: 'Ace', minXp: 1400 },
+const STYLES: { id: BudgetStyle; label: string }[] = [
+  { id: 'fifty-thirty-twenty', label: '50/30/20' },
+  { id: 'zero-based', label: 'Zero-based' },
+  { id: 'envelopes', label: 'Envelopes' },
 ];
 
-function rankFor(xp: number) {
-  const current = [...RANKS].reverse().find((rank) => xp >= rank.minXp) ?? RANKS[0];
-  const next = RANKS[RANKS.indexOf(current) + 1] ?? null;
-  const progress = next
-    ? (xp - current.minXp) / (next.minXp - current.minXp)
-    : 1;
-  return { current, next, progress };
-}
+type EnabledMap = Partial<Record<HangarToolId, boolean>>;
 
-async function bumpDailyStreak(): Promise<number> {
-  const today = todayLocal();
+function parseEnabled(value: string | null): EnabledMap {
+  if (!value) return {};
   try {
-    const raw = await AsyncStorage.getItem(STREAK_KEY);
-    const stored = raw ? (JSON.parse(raw) as { lastDay: string; count: number }) : null;
-    if (stored?.lastDay === today) return stored.count;
-
-    const yesterday = todayLocal(new Date(Date.now() - 86400000));
-    const count = stored?.lastDay === yesterday ? stored.count + 1 : 1;
-    await AsyncStorage.setItem(STREAK_KEY, JSON.stringify({ lastDay: today, count }));
-    return count;
+    const parsed = JSON.parse(value) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    return parsed as EnabledMap;
   } catch {
-    return 1;
+    return {};
   }
-}
-
-/** Penny taxis across the hangar once on mount — a flourish, not a loop. */
-function TaxiingPenny({ expression }: { expression: 'celebrating' | 'onTrack' }) {
-  const reducedMotion = useReducedMotion();
-  const [taxi] = useState(() => new Animated.Value(reducedMotion ? 1 : 0));
-
-  useEffect(() => {
-    if (reducedMotion) {
-      taxi.setValue(1);
-      return;
-    }
-    const animation = Animated.timing(taxi, {
-      toValue: 1,
-      duration: 1100,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    });
-    animation.start();
-    return () => animation.stop();
-  }, [taxi, reducedMotion]);
-
-  return (
-    <Animated.View
-      style={{
-        alignSelf: 'center',
-        opacity: taxi,
-        transform: [
-          { translateX: taxi.interpolate({ inputRange: [0, 1], outputRange: [-120, 0] }) },
-        ],
-      }}>
-      <PennyBadge expression={expression} size={96} />
-    </Animated.View>
-  );
 }
 
 export default function HangarScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const { transactions, planLines, goals, cancelFlags, resolvedReviewIds, lifeProfile, bankAccounts } = useFinance();
-  const [streak, setStreak] = useState(1);
+  const { planLines, setPlanLines, goals, setGoals, lifeProfile, setLifeProfile, bankAccounts } = useFinance();
+  const [enabled, setEnabled] = useState<EnabledMap>({});
+  const [tool, setTool] = useState<HangarToolId | null>(null);
+  const [age, setAge] = useState('');
+  const [takeHome, setTakeHome] = useState('');
+  const [contribution, setContribution] = useState('');
+  const [match, setMatch] = useState('');
+  const [goalName, setGoalName] = useState('');
+  const [goalAmount, setGoalAmount] = useState('');
+  const [goalDate, setGoalDate] = useState('');
+  const [style, setStyle] = useState<BudgetStyle>('fifty-thirty-twenty');
+  const [savedStyle, setSavedStyle] = useState<string | null>(null);
+  const [debtLines, setDebtLines] = useState<{ name: string; balance: string; apr: string }[]>([]);
 
   useEffect(() => {
-    bumpDailyStreak().then(setStreak).catch(() => {});
+    AsyncStorage.getItem(HANGAR_TOOLS_KEY)
+      .then((value) => setEnabled(parseEnabled(value)))
+      .catch(() => {});
+    AsyncStorage.getItem(BUDGET_STYLE_KEY)
+      .then((value) => {
+        setSavedStyle(value);
+        if (value === 'fifty-thirty-twenty' || value === 'zero-based' || value === 'envelopes') setStyle(value);
+      })
+      .catch(() => {});
   }, []);
 
-  const view = useMemo(() => {
-    const now = new Date();
-    const safe = safeToSpendToday(planFromLines(planLines), transactions, now);
-    const ownTransactions = transactions.filter((transaction) => transaction.source !== 'sample');
-    const categorized = ownTransactions.filter(
-      (transaction) => transaction.category && transaction.category !== 'Uncategorized'
-    );
-    const monthsOfHistory = uniqueMonths(transactions).length;
-    const reviewsResolved = resolvedReviewIds.length;
-    const sections = new Set(planLines.map((line) => line.section)).size;
-    const cancelsFlagged = Object.values(cancelFlags).filter(Boolean).length;
-
-    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    const daysWithSpend = new Set(
-      transactions
-        .filter(
-          (transaction) => transaction.type === 'expense' && monthKey(transaction.date) === month
-        )
-        .map((transaction) => transaction.date.slice(8, 10))
-    );
-    const noSpendDays = Math.max(0, now.getDate() - daysWithSpend.size);
-    const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-    const onPace =
-      safe.flexBudget > 0 && safe.flexSpent / safe.flexBudget <= now.getDate() / daysInMonth;
-
-    // XP: earned by using the app on your own money, not by tapping around.
-    const xp =
-      Math.min(categorized.length, 60) * 5 +
-      monthsOfHistory * 25 +
-      goals.length * 40 +
-      Math.min(reviewsResolved, 30) * 10 +
-      (sections >= 3 ? 50 : 0) +
-      cancelsFlagged * 20 +
-      (onPace ? 35 : 0);
-
-    const totals = planObligationTotals(planLines);
-    const summary = lifetimePlanSummary({
-      profile: lifeProfile,
-      observedMonthlyIncome: observedMonthlyIncome(transactions, now),
-      fixedObligations: totals.fixedObligations,
-      flexibleBudget: totals.flexibleBudget,
+  const tiles = useMemo(() => {
+    const hasLoan =
+      bankAccounts.some((account) => account.kind === 'loan') ||
+      planLines.some((line) => (line.balance ?? 0) > 0 || (line.apr ?? 0) > 0 || /loan|debt/i.test(line.section));
+    return hangarTiles({
+      enabled,
+      hasLoan,
+      hasGoal: goals.length > 0,
+      retirementFilled: lifeProfile.age != null && lifeProfile.retirementContributionPct != null,
+      customStyle: savedStyle != null && savedStyle !== 'guided-flexible',
+      proUnlocked: false,
     });
-    const runway = readRunway(liquidCash(bankAccounts).amount, totals.fixedObligations);
-    const lifetimeWings: Wing[] = lifetimeUtilityBadges({
-      floorSecured: summary.floorSecured,
-      runwayMonths: runway.months,
-    }).map((badge) => ({
-      id: badge.id,
-      icon: badge.id === 'floor-secured' ? 'shield-checkmark' : 'hourglass-outline',
-      title: badge.title,
-      requirement: badge.requirement,
-      unlocked: badge.unlocked,
+  }, [bankAccounts, enabled, goals.length, lifeProfile.age, lifeProfile.retirementContributionPct, planLines, savedStyle]);
+
+  const earned = tiles.filter((tile) => tile.badge).length;
+
+  const remember = (id: HangarToolId) => {
+    setEnabled((current) => {
+      const next = { ...current, [id]: true };
+      AsyncStorage.setItem(HANGAR_TOOLS_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  };
+
+  const openTool = (id: HangarToolId) => {
+    if (id === 'shared') return;
+    if (id === 'debt') {
+      const existing = planLines.filter(
+        (line) => (line.balance ?? 0) > 0 || (line.apr ?? 0) > 0 || /loan|debt/i.test(`${line.section} ${line.name}`)
+      );
+      const fromAccounts = bankAccounts
+        .filter((account) => account.kind === 'loan')
+        .map((account) => ({
+          name: account.name,
+          balance: account.currentBalance != null ? String(Math.round(Math.abs(account.currentBalance))) : '',
+          apr: '',
+        }));
+      const seeded =
+        existing.length > 0
+          ? existing.map((line) => ({
+              name: line.name,
+              balance: line.balance != null ? String(line.balance) : '',
+              apr: line.apr != null ? String(line.apr) : '',
+            }))
+          : fromAccounts;
+      setDebtLines(seeded.length > 0 ? seeded : [{ name: '', balance: '', apr: '' }]);
+    }
+    if (id === 'retirement') {
+      setAge(lifeProfile.age != null ? String(lifeProfile.age) : '');
+      setTakeHome(lifeProfile.monthlyTakeHome != null ? String(lifeProfile.monthlyTakeHome) : '');
+      setContribution(lifeProfile.retirementContributionPct != null ? String(lifeProfile.retirementContributionPct) : '');
+      setMatch(lifeProfile.employerMatchPct != null ? String(lifeProfile.employerMatchPct) : '');
+    }
+    setTool(id);
+  };
+
+  const turnOnRetirement = () => {
+    const ageNumber = Number(age);
+    const pay = Number(takeHome.replace(/[^0-9.]/g, ''));
+    const contrib = Number(contribution);
+    const matchPct = Number(match);
+    setLifeProfile((current) => ({
+      ...current,
+      age: Number.isFinite(ageNumber) ? ageNumber : current.age,
+      monthlyTakeHome: Number.isFinite(pay) && pay > 0 ? pay : current.monthlyTakeHome,
+      retirementContributionPct: Number.isFinite(contrib) ? contrib : current.retirementContributionPct,
+      employerMatchPct: Number.isFinite(matchPct) ? matchPct : current.employerMatchPct,
     }));
+    remember('retirement');
+    setTool(null);
+  };
 
-    const wings: Wing[] = [
-      ...lifetimeWings,
-      {
-        id: 'first-flight',
-        icon: 'airplane',
-        title: 'First Flight',
-        requirement: 'Finish setup with a budget on board',
-        unlocked: planLines.length > 0,
-      },
-      {
-        id: 'paper-trail',
-        icon: 'document-text',
-        title: 'Paper Trail',
-        requirement: 'Import your first bank file',
-        unlocked: ownTransactions.some((transaction) => transaction.source === 'import'),
-      },
-      {
-        id: 'sorter',
-        icon: 'funnel',
-        title: 'Sorter',
-        requirement: 'Categorize 10 of your own transactions',
-        unlocked: categorized.length >= 10,
-      },
-      {
-        id: 'subscription-slayer',
-        icon: 'cut',
-        title: 'Subscription Slayer',
-        requirement: 'Flag a subscription to cancel',
-        unlocked: cancelsFlagged > 0,
-      },
-      {
-        id: 'destination-set',
-        icon: 'flag',
-        title: 'Destination Set',
-        requirement: 'Create a savings goal',
-        unlocked: goals.length > 0,
-      },
-      {
-        id: 'smooth-air',
-        icon: 'speedometer',
-        title: 'Smooth Air',
-        requirement: 'Stay at or under pace for the month',
-        unlocked: onPace,
-      },
-      {
-        id: 'no-spend-trio',
-        icon: 'leaf',
-        title: 'No-Spend Trio',
-        requirement: 'Three no-spend days in one month',
-        unlocked: noSpendDays >= 3,
-      },
-      {
-        id: 'long-haul',
-        icon: 'calendar',
-        title: 'Long Haul',
-        requirement: 'Six months of history on record',
-        unlocked: monthsOfHistory >= 6,
-      },
-    ];
+  const turnOnDebt = () => {
+    const nextLines: PlanLine[] = debtLines
+      .filter((line) => line.name.trim())
+      .map((line) => ({
+        id: `Debt::${line.name.trim()}`,
+        section: 'Debt',
+        name: line.name.trim(),
+        type: 'fixed' as const,
+        amount: 0,
+        method: 'avg6' as const,
+        balance: Number(line.balance.replace(/[^0-9.]/g, '')) || 0,
+        apr: Number(line.apr.replace(/[^0-9.]/g, '')) || null,
+        match: [['Debt', line.name.trim()]] as [string, string][],
+      }));
+    if (nextLines.length > 0) {
+      setPlanLines((current) => {
+        const byId = new Map(current.map((line) => [line.id, line]));
+        const merged = nextLines.map((line) => {
+          const previous = byId.get(line.id);
+          return previous ? { ...previous, balance: line.balance, apr: line.apr, name: line.name } : line;
+        });
+        const ids = new Set(merged.map((line) => line.id));
+        return [...current.filter((line) => !ids.has(line.id)), ...merged];
+      });
+    }
+    remember('debt');
+    setTool(null);
+  };
 
-    return { xp, wings, safe, onPace, noSpendDays };
-  }, [transactions, planLines, goals, cancelFlags, resolvedReviewIds, lifeProfile, bankAccounts]);
+  const turnOnGoal = () => {
+    const amount = Number(goalAmount.replace(/[^0-9.]/g, '')) || 0;
+    if (!goalName.trim() || amount <= 0) return;
+    setGoals((current) => [
+      ...current,
+      {
+        id: `goal-${Date.now()}`,
+        name: goalName.trim(),
+        target: amount,
+        current: 0,
+        monthlyTarget: 0,
+        mode: 'deadline',
+        targetDate: /^\d{4}-\d{2}-\d{2}$/.test(goalDate) ? goalDate : `${new Date().getFullYear() + 1}-01-01`,
+      },
+    ]);
+    remember('goals');
+    setTool(null);
+    router.push({ pathname: '/budget', params: { tool: 'goals' } });
+  };
 
-  const { current, next, progress } = rankFor(view.xp);
-  const unlockedCount = view.wings.filter((wing) => wing.unlocked).length;
+  const turnOnStyle = () => {
+    AsyncStorage.setItem(BUDGET_STYLE_KEY, style).catch(() => {});
+    remember('styles');
+    setTool(null);
+    router.push({ pathname: '/budget', params: { tool: 'styles' } });
+  };
+
+  const turnOnSimple = (id: HangarToolId, href: '/logbook' | '/afford') => {
+    remember(id);
+    setTool(null);
+    if (href === '/afford') router.push({ pathname: '/afford', params: { mode: 'extra' } });
+    else router.push(href);
+  };
 
   return (
-    <Screen
-      eyebrow="Flight school"
-      title="The Hangar"
-      subtitle="Good money habits earn you wings"
-      mascot={<PennyBadge expression="celebrating" />}>
-      <ScrollView
-        style={styles.panel}
-        contentContainerStyle={styles.body}
-        showsVerticalScrollIndicator={false}>
-        <TaxiingPenny expression={view.onPace ? 'celebrating' : 'onTrack'} />
-
-        <FadeInUp delay={60}>
-          <Card style={styles.rankCard}>
-            <View style={styles.rankHead}>
-              <View style={styles.rankCopy}>
-                <ThemedText type="small" themeColor="textSecondary">
-                  Pilot rank
-                </ThemedText>
-                <ThemedText type="section">{current.name}</ThemedText>
-              </View>
-              <Pill label={`${view.xp} XP`} tone="cat" />
-            </View>
-            <ProgressBar value={progress} />
-            <ThemedText type="small" themeColor="textSecondary">
-              {next
-                ? `${next.minXp - view.xp} XP to ${next.name}. You earn XP by categorizing, importing, setting goals, and staying on pace.`
-                : 'Top of the ladder. Penny salutes you.'}
-            </ThemedText>
-          </Card>
-        </FadeInUp>
-
-        <FadeInUp delay={120}>
-          <Card style={styles.streakCard}>
-            <View style={styles.streakRow}>
-              <View style={[styles.streakBadge, { backgroundColor: theme.backgroundSelected }]}>
-                <Ionicons name="flame" size={22} color={theme.primary} />
-              </View>
-              <View style={styles.rankCopy}>
-                <ThemedText type="smallBold">
-                  {streak}-day check-in streak
-                </ThemedText>
-                <ThemedText type="small" themeColor="textSecondary">
-                  Checking in often makes every other money habit easier.
-                </ThemedText>
-              </View>
-            </View>
-          </Card>
-        </FadeInUp>
-
-        <FadeInUp delay={180}>
-          <Card style={styles.wingsCard}>
-            <View style={styles.rankHead}>
-              <ThemedText type="smallBold">Wings</ThemedText>
-              <ThemedText type="small" themeColor="textSecondary">
-                {unlockedCount} of {view.wings.length} earned
-              </ThemedText>
-            </View>
-            <View style={styles.wingsGrid}>
-              {view.wings.map((wing) => (
-                <View
-                  key={wing.id}
-                  style={[
-                    styles.wing,
-                    {
-                      borderColor: wing.unlocked ? theme.primary : theme.border,
-                      backgroundColor: wing.unlocked
-                        ? theme.backgroundSelected
-                        : theme.background,
-                      opacity: wing.unlocked ? 1 : 0.55,
-                    },
-                  ]}>
-                  <Ionicons
-                    name={wing.unlocked ? wing.icon : 'lock-closed'}
-                    size={20}
-                    color={wing.unlocked ? theme.primary : theme.textSecondary}
-                  />
-                  <ThemedText type="smallBold" numberOfLines={1} style={styles.wingTitle}>
-                    {wing.title}
+    <Screen eyebrow="Tools" title="Hangar" subtitle="Add the tools you want. Everything else stays out of the way." showMenu>
+      <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+        <View style={styles.grid}>
+          {tiles.map((tile) => {
+            const dim = tile.state !== 'active';
+            return (
+              <Pressable
+                key={tile.id}
+                accessibilityRole="button"
+                disabled={tile.state === 'later'}
+                onPress={() => openTool(tile.id)}
+                style={[
+                  styles.tile,
+                  {
+                    borderColor: tile.state === 'active' ? theme.borderStrong : theme.border,
+                    borderStyle: tile.state === 'active' ? 'solid' : 'dashed',
+                    opacity: dim ? 0.7 : 1,
+                  },
+                ]}>
+                <View style={styles.tileTop}>
+                  <ThemedText type="smallBold" style={{ flex: 1 }}>
+                    {tile.name}
                   </ThemedText>
-                  <ThemedText
-                    type="small"
-                    themeColor="textSecondary"
-                    numberOfLines={2}
-                    style={styles.wingRequirement}>
-                    {wing.requirement}
-                  </ThemedText>
+                  {tile.suggested ? (
+                    <ThemedText type="small" style={[styles.badge, { borderColor: theme.borderStrong }]}>
+                      Suggested
+                    </ThemedText>
+                  ) : null}
                 </View>
-              ))}
-            </View>
-          </Card>
-        </FadeInUp>
-
-        <FadeInUp delay={240}>
-          <SpeechBubble expression={view.onPace ? 'celebrating' : 'thinking'}>
-            {view.onPace
-              ? `Smooth flying this month. You still have ${formatMoney(Math.max(0, view.safe.flexBudget - view.safe.flexSpent))} in the tank.`
-              : 'Wings come from real habits. One good week could earn you the next one.'}
-          </SpeechBubble>
-        </FadeInUp>
-
-        <PillButton onPress={() => router.back()}>Back to the cockpit</PillButton>
+                <ThemedText type="small" themeColor="textSecondary">
+                  {tile.state === 'active'
+                    ? tile.badge
+                      ? 'On · badge earned'
+                      : 'On'
+                    : tile.state === 'later'
+                      ? 'Coming later'
+                      : '+  Add to Penny'}
+                </ThemedText>
+              </Pressable>
+            );
+          })}
+        </View>
+        <ThemedText type="small" themeColor="textSecondary">
+          Badges and XP: {earned} earned · {hangarXp(tiles)} XP
+        </ThemedText>
       </ScrollView>
+
+      {tool === 'retirement' ? (
+        <Sheet title="Turn on Retirement and income plan" onClose={() => setTool(null)}>
+          <Field label="Age" value={age} onChange={setAge} numeric />
+          <Field label="Monthly take-home" value={takeHome} onChange={setTakeHome} numeric />
+          <Field label="401(k) %" value={contribution} onChange={setContribution} numeric />
+          <Field label="Employer match %" value={match} onChange={setMatch} numeric />
+          <PillButton tone="primary" onPress={turnOnRetirement}>
+            Turn on
+          </PillButton>
+        </Sheet>
+      ) : null}
+      {tool === 'debt' ? (
+        <Sheet title="Turn on Debt payoff" note="Penny found these loans. Check the numbers." onClose={() => setTool(null)}>
+          {debtLines.map((line, index) => (
+            <View key={`${line.name}-${index}`} style={styles.stack}>
+              <Field
+                label="Loan"
+                value={line.name}
+                onChange={(value) =>
+                  setDebtLines((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, name: value } : item)))
+                }
+              />
+              <Field
+                label="Balance"
+                value={line.balance}
+                numeric
+                onChange={(value) =>
+                  setDebtLines((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, balance: value } : item)))
+                }
+              />
+              <Field
+                label="APR"
+                value={line.apr}
+                numeric
+                onChange={(value) =>
+                  setDebtLines((current) => current.map((item, itemIndex) => (itemIndex === index ? { ...item, apr: value } : item)))
+                }
+              />
+            </View>
+          ))}
+          <PillButton tone="primary" onPress={turnOnDebt}>
+            Turn on
+          </PillButton>
+        </Sheet>
+      ) : null}
+      {tool === 'goals' ? (
+        <Sheet title="Turn on Goals" onClose={() => setTool(null)}>
+          <Field label="Goal" value={goalName} onChange={setGoalName} />
+          <Field label="Amount" value={goalAmount} onChange={setGoalAmount} numeric />
+          <Field label="Date" value={goalDate} onChange={setGoalDate} placeholder="YYYY-MM-DD" />
+          <PillButton tone="primary" onPress={turnOnGoal}>
+            Turn on
+          </PillButton>
+        </Sheet>
+      ) : null}
+      {tool === 'styles' ? (
+        <Sheet title="Turn on another budget style" onClose={() => setTool(null)}>
+          <View style={styles.row}>
+            {STYLES.map((option) => (
+              <Pressable key={option.id} onPress={() => setStyle(option.id)}>
+                <ThemedText type="smallBold" style={{ textDecorationLine: style === option.id ? 'underline' : 'none' }}>
+                  {option.label}
+                </ThemedText>
+              </Pressable>
+            ))}
+          </View>
+          <PillButton tone="primary" onPress={turnOnStyle}>
+            Turn on
+          </PillButton>
+        </Sheet>
+      ) : null}
+      {tool === 'net-worth' ? (
+        <Sheet title="Turn on Net worth and growth" note="Penny uses the balances already on your accounts." onClose={() => setTool(null)}>
+          <PillButton tone="primary" onPress={() => turnOnSimple('net-worth', '/logbook')}>
+            Turn on
+          </PillButton>
+        </Sheet>
+      ) : null}
+      {tool === 'extra-dollar' ? (
+        <Sheet
+          title="Turn on the extra-dollar tool"
+          note="This compares putting an extra dollar toward a balance with keeping it as cash."
+          onClose={() => setTool(null)}>
+          <PillButton tone="primary" onPress={() => turnOnSimple('extra-dollar', '/afford')}>
+            Turn on
+          </PillButton>
+        </Sheet>
+      ) : null}
     </Screen>
   );
 }
 
+function Sheet({
+  title,
+  note,
+  onClose,
+  children,
+}: {
+  title: string;
+  note?: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const theme = useTheme();
+  return (
+    <View style={styles.sheetWrap}>
+      <Card style={[styles.sheet, { borderColor: theme.borderStrong }]}>
+        <ThemedText type="section">{title}</ThemedText>
+        {note ? (
+          <ThemedText type="small" themeColor="textSecondary">
+            {note}
+          </ThemedText>
+        ) : null}
+        {children}
+        <Pressable onPress={onClose}>
+          <ThemedText type="small" themeColor="textSecondary" style={styles.link}>
+            Not now
+          </ThemedText>
+        </Pressable>
+      </Card>
+    </View>
+  );
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+  numeric,
+  placeholder,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  numeric?: boolean;
+  placeholder?: string;
+}) {
+  const theme = useTheme();
+  return (
+    <View>
+      <ThemedText type="small" themeColor="textSecondary">
+        {label}
+      </ThemedText>
+      <TextInput
+        accessibilityLabel={label}
+        value={value}
+        onChangeText={onChange}
+        keyboardType={numeric ? 'numeric' : 'default'}
+        placeholder={placeholder}
+        placeholderTextColor={theme.textSecondary}
+        style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+      />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  panel: {
-    flex: 1,
-  },
   body: {
     gap: Spacing.three,
     paddingBottom: PANEL_BOTTOM_INSET,
   },
-  rankCard: {
-    gap: Spacing.two,
-  },
-  rankHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.two,
-  },
-  rankCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  streakCard: {
-    gap: Spacing.two,
-  },
-  streakRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-  },
-  streakBadge: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  wingsCard: {
-    gap: Spacing.two,
-  },
-  wingsGrid: {
+  grid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: Spacing.two,
   },
-  wing: {
-    width: '47.5%',
+  tile: {
+    width: '48%',
+    minHeight: 92,
     borderWidth: 1,
-    borderRadius: 5,
+    borderRadius: Radius.control,
     padding: Spacing.two,
-    gap: 4,
+    justifyContent: 'space-between',
+    gap: Spacing.two,
   },
-  wingTitle: {
-    fontSize: 13,
+  tileTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: Spacing.one,
   },
-  wingRequirement: {
-    fontSize: 11.5,
-    lineHeight: 15,
+  badge: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 6,
+    overflow: 'hidden',
+  },
+  sheetWrap: {
+    position: 'absolute',
+    left: Spacing.three,
+    right: Spacing.three,
+    bottom: 120,
+  },
+  sheet: {
+    gap: Spacing.two,
+    padding: Spacing.three,
+  },
+  stack: {
+    gap: Spacing.one,
+  },
+  row: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.three,
+  },
+  input: {
+    borderWidth: 1,
+    borderRadius: Radius.control,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.two,
+    fontSize: 16,
+  },
+  link: {
+    textAlign: 'center',
+    textDecorationLine: 'underline',
   },
 });

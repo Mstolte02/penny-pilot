@@ -247,17 +247,16 @@ export default async function plaidSyncTransactions(req: Request, res: Response)
   try {
     const user = requireUser(req);
     const institutionId = (req.body as { institutionId?: unknown } | undefined)?.institutionId;
-    const where =
-      typeof institutionId === 'string'
-        ? 'id: {_eq: $institutionId}, user_id: {_eq: $userId}'
-        : 'user_id: {_eq: $userId}';
+    // Hasura rejects a declared variable the query does not use, so declare and send
+    // $institutionId only when the caller asked for one bank.
+    const oneBank = typeof institutionId === 'string';
     const data = await adminGraphql<{ plaid_items: Item[] }>(
-      `query Items($userId: uuid!, $institutionId: uuid) {
-        plaid_items(where: {${where}}) {
+      `query Items($userId: uuid!${oneBank ? ', $institutionId: uuid!' : ''}) {
+        plaid_items(where: {${oneBank ? 'id: {_eq: $institutionId}, ' : ''}user_id: {_eq: $userId}}) {
           id institution_name access_token_ciphertext cursor
         }
       }`,
-      { userId: user.id, institutionId: typeof institutionId === 'string' ? institutionId : null }
+      oneBank ? { userId: user.id, institutionId } : { userId: user.id }
     );
     if (typeof institutionId === 'string' && data.plaid_items.length === 0) {
       throw new HttpError(404, 'That bank connection was not found.');

@@ -1,4 +1,37 @@
 [global]
+# Nhost secrets do not reach Functions by themselves; each one is passed in here.
+[[global.environment]]
+name = 'PLAID_CLIENT_ID'
+value = '{{ secrets.PLAID_CLIENT_ID }}'
+
+[[global.environment]]
+name = 'PLAID_SECRET'
+value = '{{ secrets.PLAID_SECRET }}'
+
+[[global.environment]]
+name = 'PLAID_ENV'
+value = '{{ secrets.PLAID_ENV }}'
+
+[[global.environment]]
+name = 'PLAID_PRODUCTS'
+value = '{{ secrets.PLAID_PRODUCTS }}'
+
+[[global.environment]]
+name = 'PLAID_COUNTRY_CODES'
+value = '{{ secrets.PLAID_COUNTRY_CODES }}'
+
+[[global.environment]]
+name = 'PLAID_REDIRECT_URI'
+value = '{{ secrets.PLAID_REDIRECT_URI }}'
+
+[[global.environment]]
+name = 'PLAID_ANDROID_PACKAGE_NAME'
+value = '{{ secrets.PLAID_ANDROID_PACKAGE_NAME }}'
+
+[[global.environment]]
+name = 'PLAID_TOKEN_ENCRYPTION_KEY'
+value = '{{ secrets.PLAID_TOKEN_ENCRYPTION_KEY }}'
+
 
 [hasura]
 version = 'v2.48.10-ce'

@@ -24,6 +24,7 @@ import {
   NOTIFICATION_PREFS_KEY,
   notificationTemplates,
   SETUP_COMPLETE_KEY,
+  WIZARD_STATE_KEY,
 } from '@/constants/penny-voice';
 import type { UserProfile } from '@/domain/finance';
 import { useConsent } from '@/hooks/use-consent';
@@ -145,7 +146,8 @@ export default function AccountScreen() {
     setErasing(true);
     try {
       await resetToSeeds();
-      await AsyncStorage.multiRemove([SETUP_COMPLETE_KEY, BUDGET_STYLE_KEY]).catch(() => {});
+      // The saved wizard step goes too, or setup reopens where it left off.
+      await AsyncStorage.multiRemove([SETUP_COMPLETE_KEY, BUDGET_STYLE_KEY, WIZARD_STATE_KEY]).catch(() => {});
       setConfirmingReset(false);
       setResetPhrase('');
       setErased('data');

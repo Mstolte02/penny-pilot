@@ -6,19 +6,21 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BankLinkButton } from '@/components/bank-link-button';
 import { ExternalLink } from '@/components/external-link';
-import { Card, PillButton, StepDots } from '@/components/penny-ui';
+import { Card, PennyBadge, PillButton, StepDots } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { consentCopy, PRIVACY_POLICY_URL } from '@/constants/consent';
 import { BUDGET_STYLE_KEY, SETUP_COMPLETE_KEY, WIZARD_STATE_KEY } from '@/constants/penny-voice';
 import { BottomTabInset, MaxContentWidth, Radius, Spacing } from '@/constants/theme';
 import {
+  draftCategoryNames,
   draftIsTight,
   draftSafeToSpend,
-  editDraftLine,
   flexibleMonthly,
   linesFromSuggestion,
   manualDraft,
+  moveDraftLine,
+  newCategoryProblem,
   presentBills,
   type DraftLine,
 } from '@/domain/budget-draft';
@@ -89,7 +91,10 @@ export default function SetupScreen() {
   const [incomeMonthly, setIncomeMonthly] = useState(0);
   const [changingLine, setChangingLine] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editName, setEditName] = useState('');
+  // The category the line moves to: one picked from the list, or a new one typed in.
+  const [editCategory, setEditCategory] = useState('');
+  const [addingCategory, setAddingCategory] = useState(false);
+  const [newCategory, setNewCategory] = useState('');
   const [editAmount, setEditAmount] = useState('');
   const [setAsideOff, setSetAsideOff] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -281,19 +286,32 @@ export default function SetupScreen() {
     const line = lines?.find((item) => item.id === id);
     if (!line) return;
     setEditingId(id);
-    setEditName(line.name);
+    setEditCategory(line.name);
+    setAddingCategory(false);
+    setNewCategory('');
     setEditAmount(String(line.amount));
   };
 
-  const saveEdit = () => {
-    if (!editingId) return;
-    setLines((current) =>
-      current ? editDraftLine(current, editingId, { name: editName.trim() || 'Untitled', amount: parseAmount(editAmount) }) : current
-    );
+  const cancelEdit = () => {
     setEditingId(null);
+    setAddingCategory(false);
+    setNewCategory('');
   };
 
   const draftLines = lines ?? [];
+  const categoryNames = draftCategoryNames(draftLines);
+  const newCategoryError = addingCategory ? newCategoryProblem(newCategory, draftLines) : null;
+  const chosenCategory = addingCategory ? newCategory.trim() : editCategory;
+
+  const saveEdit = () => {
+    if (!editingId || newCategoryError || !chosenCategory) return;
+    setLines((current) =>
+      current ? moveDraftLine(current, editingId, chosenCategory, parseAmount(editAmount)) : current
+    );
+    cancelEdit();
+    setChangingLine(false);
+  };
+
   const setAsides = mergeSetAsides(yearlyFromStreams(recurringStreams), yearlyFromCharges(realTransactions), []);
   const enabledSetAsides = setAsides.filter((item) => !setAsideOff.includes(item.id));
   const setAsideMonthly = monthlySetAsideTotal(setAsides, new Set(setAsideOff));
@@ -383,6 +401,10 @@ export default function SetupScreen() {
               {WIZARD_STEPS[step]?.label}
             </ThemedText>
             <StepDots total={WIZARD_STEPS.length} active={step} />
+          </View>
+
+          <View style={styles.mascot}>
+            <PennyBadge mode="wizard" animated size={step === SIGN_IN_STEP ? 104 : 72} />
           </View>
 
           {step === SIGN_IN_STEP ? (
@@ -588,25 +610,26 @@ export default function SetupScreen() {
                 );
               })}
               {changingLine && !editingId ? (
-                <View style={styles.stack}>
+                <Card>
+                  <ThemedText type="smallBold">Which line?</ThemedText>
                   {draftLines.map((line) => (
-                    <Pressable key={line.id} onPress={() => startEdit(line.id)}>
-                      <ThemedText type="small" themeColor="textSecondary" style={styles.link}>
-                        {line.name} · {formatMoney(line.amount)}
-                      </ThemedText>
+                    <Pressable
+                      key={line.id}
+                      accessibilityRole="button"
+                      onPress={() => startEdit(line.id)}
+                      style={[styles.choiceRow, { borderColor: theme.border }]}>
+                      <ThemedText type="small">{line.name}</ThemedText>
+                      <ThemedText type="smallBold">{formatMoney(line.amount)}</ThemedText>
                     </Pressable>
                   ))}
-                </View>
+                </Card>
               ) : null}
               {editingId ? (
                 <Card>
                   <ThemedText type="smallBold">Change a line</ThemedText>
-                  <TextInput
-                    accessibilityLabel="Line name"
-                    value={editName}
-                    onChangeText={setEditName}
-                    style={[styles.input, { color: theme.text, borderColor: theme.border }]}
-                  />
+                  <ThemedText type="small" themeColor="textSecondary">
+                    Monthly amount
+                  </ThemedText>
                   <TextInput
                     accessibilityLabel="Monthly amount"
                     value={editAmount}
@@ -614,9 +637,63 @@ export default function SetupScreen() {
                     keyboardType="numeric"
                     style={[styles.input, { color: theme.text, borderColor: theme.border }]}
                   />
-                  <PillButton tone="primary" onPress={saveEdit}>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    Category
+                  </ThemedText>
+                  {categoryNames.map((name) => {
+                    const selected = !addingCategory && name === editCategory;
+                    return (
+                      <Pressable
+                        key={name}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected }}
+                        onPress={() => {
+                          setAddingCategory(false);
+                          setEditCategory(name);
+                        }}
+                        style={[styles.choiceRow, { borderColor: theme.border }]}>
+                        <ThemedText type={selected ? 'smallBold' : 'small'}>{name}</ThemedText>
+                        <ThemedText type="smallBold" style={{ color: theme.primary }}>
+                          {selected ? '✓' : ''}
+                        </ThemedText>
+                      </Pressable>
+                    );
+                  })}
+                  <Pressable
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: addingCategory }}
+                    onPress={() => setAddingCategory(true)}
+                    style={[styles.choiceRow, { borderColor: theme.border }]}>
+                    <ThemedText type={addingCategory ? 'smallBold' : 'small'}>+ New category</ThemedText>
+                    <ThemedText type="smallBold" style={{ color: theme.primary }}>
+                      {addingCategory ? '✓' : ''}
+                    </ThemedText>
+                  </Pressable>
+                  {addingCategory ? (
+                    <TextInput
+                      accessibilityLabel="New category name"
+                      value={newCategory}
+                      onChangeText={setNewCategory}
+                      autoFocus
+                      autoCapitalize="words"
+                      placeholder="New category name"
+                      placeholderTextColor={theme.textSecondary}
+                      style={[styles.input, { color: theme.text, borderColor: theme.border }]}
+                    />
+                  ) : null}
+                  {newCategoryError && newCategory.trim() ? (
+                    <ThemedText type="small" style={{ color: theme.danger }}>
+                      {newCategoryError}
+                    </ThemedText>
+                  ) : null}
+                  <PillButton tone="primary" disabled={Boolean(newCategoryError) || !chosenCategory} onPress={saveEdit}>
                     Save line
                   </PillButton>
+                  <Pressable onPress={cancelEdit}>
+                    <ThemedText type="small" themeColor="textSecondary" style={styles.link}>
+                      Cancel
+                    </ThemedText>
+                  </Pressable>
                 </Card>
               ) : null}
               {saveError ? (
@@ -624,7 +701,7 @@ export default function SetupScreen() {
                   {saveError}
                 </ThemedText>
               ) : null}
-              <PillButton tone="primary" disabled={saving || draftLines.length === 0} onPress={() => void approveDraft()}>
+              <PillButton tone="primary" disabled={saving || draftLines.length === 0 || editingId != null} onPress={() => void approveDraft()}>
                 {saving ? 'Saving…' : 'Looks right'}
               </PillButton>
               <Pressable
@@ -718,5 +795,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     gap: Spacing.two,
+  },
+  choiceRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingVertical: Spacing.two,
+  },
+  mascot: {
+    alignItems: 'center',
   },
 });

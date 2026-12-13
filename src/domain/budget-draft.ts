@@ -70,6 +70,49 @@ export function editDraftLine(
   });
 }
 
+function sameName(a: string, b: string) {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+/** The categories already in the draft, once each, in draft order. */
+export function draftCategoryNames(lines: DraftLine[]): string[] {
+  const names: string[] = [];
+  for (const line of lines) {
+    const name = line.name.trim();
+    if (name && !names.some((existing) => sameName(existing, name))) names.push(name);
+  }
+  return names;
+}
+
+/**
+ * Why a typed new category can't be saved, or null when it can. A name the draft
+ * already has must be picked from the list, so the same category never shows twice.
+ */
+export function newCategoryProblem(name: string, lines: DraftLine[]): string | null {
+  const trimmed = name.trim();
+  if (!trimmed) return 'Type a name for the new category.';
+  if (lines.some((line) => sameName(line.name, trimmed))) {
+    return `${trimmed} is already a category. Pick it from the list.`;
+  }
+  return null;
+}
+
+/**
+ * Puts a line in a category and sets its amount. When another line already has that
+ * category, the two become one line with both amounts added together.
+ */
+export function moveDraftLine(lines: DraftLine[], id: string, category: string, amount: number): DraftLine[] {
+  const line = lines.find((item) => item.id === id);
+  const name = category.trim();
+  if (!line || !name) return lines;
+  const safeAmount = Number.isFinite(amount) ? Math.max(0, Math.round(amount)) : line.amount;
+  const target = lines.find((item) => item.id !== id && sameName(item.name, name));
+  if (!target) return editDraftLine(lines, id, { name, amount: safeAmount });
+  return lines
+    .filter((item) => item.id !== id)
+    .map((item) => (item.id === target.id ? { ...item, amount: item.amount + safeAmount } : item));
+}
+
 /**
  * Large bills stay on their own line. Small ones roll into a single Subscriptions
  * line so the draft is a short list, not every coffee app.

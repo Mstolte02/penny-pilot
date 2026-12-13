@@ -1,4 +1,13 @@
-import { draftSafeToSpend, linesFromSuggestion, manualDraft, presentBills } from '@/domain/budget-draft';
+import {
+  draftCategoryNames,
+  draftSafeToSpend,
+  linesFromSuggestion,
+  manualDraft,
+  moveDraftLine,
+  newCategoryProblem,
+  presentBills,
+  type DraftLine,
+} from '@/domain/budget-draft';
 import type { MobileTransaction } from '@/domain/mobile-finance';
 
 function expense(date: string, amount: number, category: string, subcategory: string): MobileTransaction {
@@ -60,5 +69,38 @@ describe('budget draft', () => {
     const safe = draftSafeToSpend(lines, transactions, new Date(2026, 5, 15));
     expect(safe.flexSpent).toBe(40);
     expect(safe.remaining).toBeGreaterThan(0);
+  });
+});
+
+describe('changing a draft line', () => {
+  const draft: DraftLine[] = [
+    { id: 'Bills::Rent', section: 'Bills', name: 'Rent', type: 'fixed', amount: 1200 },
+    { id: 'Food::Groceries', section: 'Food', name: 'Groceries', type: 'flexible', amount: 400 },
+    { id: 'Food::Dining', section: 'Food', name: 'Dining', type: 'flexible', amount: 150 },
+  ];
+
+  it('lists each category once', () => {
+    expect(draftCategoryNames([...draft, { ...draft[1], id: 'x', name: ' groceries ' }])).toEqual([
+      'Rent',
+      'Groceries',
+      'Dining',
+    ]);
+  });
+
+  it('refuses an empty or existing name for a new category', () => {
+    expect(newCategoryProblem('  ', draft)).toMatch(/Type a name/);
+    expect(newCategoryProblem('dining', draft)).toMatch(/already a category/);
+    expect(newCategoryProblem('Gas', draft)).toBeNull();
+  });
+
+  it('merges a line into an existing category', () => {
+    const next = moveDraftLine(draft, 'Food::Dining', 'Groceries', 150);
+    expect(next).toHaveLength(2);
+    expect(next.find((line) => line.name === 'Groceries')?.amount).toBe(550);
+  });
+
+  it('renames a line into a new category and keeps the amount', () => {
+    const next = moveDraftLine(draft, 'Food::Dining', 'Takeout', 175);
+    expect(next.find((line) => line.id === 'Food::Dining')).toMatchObject({ name: 'Takeout', amount: 175 });
   });
 });

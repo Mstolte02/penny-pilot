@@ -47,6 +47,7 @@ import {
   type SaveResult,
 } from '@/services/cloud-sync';
 import { authRedirectUrl, readAuthRedirect } from '@/services/oauth-redirect';
+import { NHOST_FUNCTIONS, nhostFunctionPath } from '@/services/nhost-function-url';
 import { drainSync, type SyncPage } from '@/services/sync-pages';
 import { userFacingError } from '@/services/user-facing-error';
 
@@ -56,9 +57,9 @@ function messageFrom(error: unknown, fallback: string) {
   return userFacingError(error, fallback);
 }
 
-async function callFunction<T>(path: string, body: unknown, fallback: string): Promise<T> {
+async function callFunction<T>(name: string, body: unknown, fallback: string): Promise<T> {
   try {
-    const response = await requireNhost().functions.post<T>(path, body);
+    const response = await requireNhost().functions.post<T>(nhostFunctionPath(name), body);
     return response.body;
   } catch (error) {
     throw new Error(messageFrom(error, fallback));
@@ -200,7 +201,7 @@ export const nhostAuthService: AuthService = {
     client.sessionStorage.remove();
   },
   async deleteAccount() {
-    await callFunction('delete-account', {}, 'Could not delete your account.');
+    await callFunction(NHOST_FUNCTIONS.deleteAccount, {}, 'Could not delete your account.');
     requireNhost().sessionStorage.remove();
   },
 };
@@ -225,19 +226,27 @@ export const nhostConsentService: ConsentService = {
 
 async function syncFunction(body: Record<string, unknown>) {
   return drainSync(() =>
-    callFunction<SyncPage>('plaid-sync-transactions', body, 'Could not sync your banks.')
+    callFunction<SyncPage>(NHOST_FUNCTIONS.syncTransactions, body, 'Could not sync your banks.')
   );
 }
 
 export const nhostBankSyncService: BankSyncService = {
   async createLinkToken(options = {}) {
-    return callFunction('plaid-create-link-token', {
-      itemId: options.itemId ?? null,
-      platform: Platform.OS,
-    }, 'Could not create Plaid Link token.');
+    return callFunction(
+      NHOST_FUNCTIONS.createLinkToken,
+      {
+        itemId: options.itemId ?? null,
+        platform: Platform.OS,
+      },
+      'Could not create Plaid Link token.'
+    );
   },
   async exchangePublicToken(publicToken) {
-    return callFunction('plaid-exchange-public-token', { publicToken }, 'Could not finish bank connection.');
+    return callFunction(
+      NHOST_FUNCTIONS.exchangePublicToken,
+      { publicToken },
+      'Could not finish bank connection.'
+    );
   },
   async listInstitutions() {
     const data = await graphql<{ plaid_items: Record<string, unknown>[] }>(
@@ -259,7 +268,7 @@ export const nhostBankSyncService: BankSyncService = {
     }));
   },
   async removeInstitution(institutionId) {
-    await callFunction('plaid-remove-item', { itemId: institutionId }, 'Could not disconnect that bank.');
+    await callFunction(NHOST_FUNCTIONS.removeItem, { itemId: institutionId }, 'Could not disconnect that bank.');
   },
   async syncTransactions(institutionId) {
     return syncFunction({ institutionId });

@@ -1,3 +1,4 @@
+import '@/polyfills';
 import { Fraunces_600SemiBold } from '@expo-google-fonts/fraunces/600SemiBold';
 import { Fraunces_700Bold } from '@expo-google-fonts/fraunces/700Bold';
 import { Fraunces_800ExtraBold } from '@expo-google-fonts/fraunces/800ExtraBold';

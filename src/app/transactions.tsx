@@ -38,6 +38,7 @@ import type {
   TransactionEditorDraft,
 } from '@/components/transaction-review';
 import { BankSyncCard } from '@/components/bank-sync-card';
+import { BatchReviewModal } from '@/components/batch-review';
 import { FadeInUp } from '@/components/penny-motion';
 import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
@@ -342,6 +343,9 @@ export default function TransactionsScreen() {
   const [lastImport, setLastImport] = useState<string | null>(null);
   const [transferReviewQueue, setTransferReviewQueue] = useState<StoredTransaction[]>([]);
   const [localReviewOpen, setLocalReviewOpen] = useState(false);
+  const [batchReviewOpen, setBatchReviewOpen] = useState(false);
+  /** Set when the one-by-one review only covers the rows batch review left over. */
+  const [oneAtATimeIds, setOneAtATimeIds] = useState<string[] | null>(null);
   const [similarReview, setSimilarReview] = useState<SimilarReviewState>(null);
   const [showHistoricalSubscriptions, setShowHistoricalSubscriptions] = useState(false);
   const [showFormatHelp, setShowFormatHelp] = useState(false);
@@ -400,7 +404,7 @@ export default function TransactionsScreen() {
     setError(null);
 
     // The sample review cards (and their "AI" guesses) exist only for the local
-    // demo service. Production builds run on Supabase; this screen does not ask
+    // demo service. Production builds run on Nhost; this screen does not ask
     // the demo queue for anything, including when a developer is still on mock data.
     if (env.dataSource !== 'nhost') {
       setCategories([]);
@@ -476,7 +480,7 @@ export default function TransactionsScreen() {
     const timeout = setTimeout(() => {
       if (params.review === '1') {
         setActive('feed');
-        setLocalReviewOpen(true);
+        setBatchReviewOpen(true);
       }
       if (params.add === '1') {
         setActive('feed');
@@ -686,6 +690,31 @@ export default function TransactionsScreen() {
     setTimeout(() => setLocalReviewOpen(true), Platform.OS === 'ios' ? 300 : 120);
   };
 
+  const applyGroupCategory = (ids: string[], category: string, subcategory: string | null) => {
+    const wanted = new Set(ids);
+    for (const transaction of localReviewItems) {
+      if (!wanted.has(transaction.id)) continue;
+      updateTransaction(transaction.id, {
+        category,
+        subcategory,
+        needsReview: false,
+        type: category === 'Transfers' ? 'transfer' : transaction.type,
+      });
+    }
+  };
+
+  const openOneAtATime = (ids: string[]) => {
+    setOneAtATimeIds(ids);
+    setBatchReviewOpen(false);
+    setTimeout(() => setLocalReviewOpen(true), Platform.OS === 'ios' ? 300 : 120);
+  };
+
+  const oneByOneItems = useMemo(() => {
+    if (!oneAtATimeIds) return localReviewItems;
+    const wanted = new Set(oneAtATimeIds);
+    return localReviewItems.filter((transaction) => wanted.has(transaction.id));
+  }, [localReviewItems, oneAtATimeIds]);
+
   const closeSimilarReview = () => {
     setSimilarReview(null);
     setTimeout(() => setLocalReviewOpen(true), Platform.OS === 'ios' ? 300 : 120);
@@ -741,7 +770,7 @@ export default function TransactionsScreen() {
                 <PillButton
                   tone="primary"
                   onPress={() =>
-                    localReviewItems.length > 0 ? setLocalReviewOpen(true) : setReviewOpen(true)
+                    localReviewItems.length > 0 ? setBatchReviewOpen(true) : setReviewOpen(true)
                   }>
                   Start reviewing
                 </PillButton>
@@ -1053,11 +1082,23 @@ export default function TransactionsScreen() {
         }}
         onError={setError}
       />
+      <BatchReviewModal
+        visible={batchReviewOpen}
+        rows={localReviewItems}
+        allTransactions={storeTransactions}
+        categoryOptions={categoryOptions}
+        onClose={() => setBatchReviewOpen(false)}
+        onApplyGroup={applyGroupCategory}
+        onOneAtATime={openOneAtATime}
+      />
       <LocalReviewModal
         visible={localReviewOpen}
-        transactions={localReviewItems}
+        transactions={oneByOneItems}
         categoryOptions={categoryOptions}
-        onClose={() => setLocalReviewOpen(false)}
+        onClose={() => {
+          setLocalReviewOpen(false);
+          setOneAtATimeIds(null);
+        }}
         onSave={(transaction, category, subcategory) =>
           applyLocalCategory(transaction, category, subcategory)
         }

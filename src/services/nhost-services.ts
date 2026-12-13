@@ -22,6 +22,7 @@ import type {
   AuthService,
   BankSyncService,
   CategorizationService,
+  MerchantGuess,
   CategorizationSuggestion,
   ConsentService,
   FinanceDataService,
@@ -673,6 +674,14 @@ function findStoredCategory(
 }
 
 export const nhostCategorizationService: CategorizationService = {
+  async guessMerchants(merchants, categories) {
+    const result = await callFunction<{ guesses: MerchantGuess[] }>(
+      NHOST_FUNCTIONS.categorizeMerchants,
+      { merchants, categories },
+      'AI sorting failed.'
+    );
+    return Array.isArray(result?.guesses) ? result.guesses : [];
+  },
   async suggestCategory(transaction): Promise<CategorizationSuggestion> {
     const categories = await nhostFinanceDataService.listCategories();
     const firstVariable = categories.find((category) => category.kind === 'variable') ?? categories[0];

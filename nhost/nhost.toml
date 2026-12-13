@@ -256,3 +256,7 @@ adminPassword = '{{ secrets.GRAFANA_ADMIN_PASSWORD }}'
 enabled = false
 
 [observability.grafana.contacts]
+
+[[global.environment]]
+name = 'ANTHROPIC_API_KEY'
+value = '{{ secrets.ANTHROPIC_API_KEY }}'

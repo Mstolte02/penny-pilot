@@ -14,6 +14,7 @@ export const NHOST_FUNCTIONS = {
   syncTransactions: 'plaid-sync-transactions',
   removeItem: 'plaid-remove-item',
   deleteAccount: 'delete-account',
+  categorizeMerchants: 'categorize-merchants',
 } as const;
 
 export type NhostFunctionName = (typeof NHOST_FUNCTIONS)[keyof typeof NHOST_FUNCTIONS];

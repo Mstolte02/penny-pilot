@@ -98,7 +98,23 @@ export interface CategorizationSuggestion {
   rationale: string;
 }
 
+/** An AI guess for one merchant name, in one of the person's own categories. */
+export type MerchantGuess = {
+  merchant: string;
+  category: string;
+  subcategory: string | null;
+  confidence: 'high' | 'low';
+};
+
 export interface CategorizationService {
+  /**
+   * Asks the AI to place merchant names in the given categories. Only the names and
+   * the category list leave the phone. Merchants it cannot place are left out.
+   */
+  guessMerchants(
+    merchants: string[],
+    categories: { category: string; subcategories: string[] }[]
+  ): Promise<MerchantGuess[]>;
   suggestCategory(transaction: Transaction): Promise<CategorizationSuggestion>;
   confirmCategory(suggestion: CategorizationSuggestion): Promise<MerchantRule | null>;
   overrideCategory(input: {

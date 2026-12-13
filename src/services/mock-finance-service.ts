@@ -243,6 +243,10 @@ export const mockFinanceDataService: FinanceDataService = {
 };
 
 export const mockCategorizationService: CategorizationService = {
+  // The demo has no AI. Batch review falls back to Plaid and the person's history.
+  async guessMerchants() {
+    return [];
+  },
   async suggestCategory(transaction): Promise<CategorizationSuggestion> {
     const foodCategory = mockCategories.find((category) => category.name === 'Food') ?? mockCategories[0];
     const coffeeSubcategory =

@@ -1,0 +1,379 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+
+import { PennyBadge, PillButton } from '@/components/penny-ui';
+import { ThemedText } from '@/components/themed-text';
+import { formatTransactionMoney, type CategoryOption } from '@/components/transaction-review';
+import { Radius, Spacing } from '@/constants/theme';
+import {
+  buildReviewGroups,
+  merchantsToAsk,
+  sureGroups,
+  type AiGuess,
+  type ReviewGroup,
+} from '@/domain/review-groups';
+import { useTheme } from '@/hooks/use-theme';
+import { categorizationService } from '@/services';
+import type { StoredTransaction } from '@/services/finance-store';
+import { rememberedMerchantChoice, type MerchantChoice } from '@/services/merchant-memory';
+
+/** AI guesses stay on this phone, by merchant key, so a name is only sent once. */
+const AI_GUESSES_KEY = 'penny:aiMerchantGuesses';
+
+const SOURCE_LABEL = {
+  you: 'You picked this before',
+  ai: 'Penny’s guess',
+  bank: 'Bank’s guess',
+} as const;
+
+function choiceLabel(choice: MerchantChoice) {
+  return choice.subcategory ? `${choice.category} › ${choice.subcategory}` : choice.category;
+}
+
+async function loadSavedGuesses(): Promise<Record<string, AiGuess>> {
+  try {
+    const raw = await AsyncStorage.getItem(AI_GUESSES_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, AiGuess>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function BatchReviewModal({
+  visible,
+  rows,
+  allTransactions,
+  categoryOptions,
+  onClose,
+  onApplyGroup,
+  onOneAtATime,
+}: {
+  visible: boolean;
+  /** Rows waiting for review. */
+  rows: StoredTransaction[];
+  /** Every row, for "you picked this before". */
+  allTransactions: StoredTransaction[];
+  categoryOptions: CategoryOption[];
+  onClose: () => void;
+  onApplyGroup: (ids: string[], category: string, subcategory: string | null) => void;
+  /** Opens the one-by-one review for these rows. */
+  onOneAtATime: (ids: string[]) => void;
+}) {
+  const theme = useTheme();
+  const [aiGuesses, setAiGuesses] = useState<Record<string, AiGuess>>({});
+  const [asking, setAsking] = useState(false);
+  const [aiNote, setAiNote] = useState<string | null>(null);
+  /** Picks the person changed on a group before accepting it. */
+  const [picked, setPicked] = useState<Record<string, MerchantChoice>>({});
+  const [openPicker, setOpenPicker] = useState<string | null>(null);
+  const askedKeys = useRef(new Set<string>());
+
+  const known = useMemo(() => {
+    const set = new Set<string>();
+    for (const option of categoryOptions) {
+      set.add(`${option.category}::`);
+      for (const sub of option.subcategories) set.add(`${option.category}::${sub}`);
+    }
+    return set;
+  }, [categoryOptions]);
+
+  const { groups, oneAtATime } = useMemo(
+    () =>
+      buildReviewGroups(rows, {
+        remembered: (merchant) => rememberedMerchantChoice(allTransactions, merchant),
+        aiGuesses,
+        isKnownCategory: (category, subcategory) =>
+          known.has(`${category}::${subcategory ?? ''}`),
+      }),
+    [rows, allTransactions, aiGuesses, known]
+  );
+  const sure = sureGroups(groups).filter((group) => !picked[group.key]);
+
+  const pickerChoices = useMemo(
+    () =>
+      categoryOptions
+        .filter((option) => option.category !== 'Income')
+        .flatMap((option): MerchantChoice[] =>
+          option.subcategories.length > 0
+            ? option.subcategories.map((sub) => ({ category: option.category, subcategory: sub }))
+            : [{ category: option.category, subcategory: null }]
+        ),
+    [categoryOptions]
+  );
+
+  useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    void loadSavedGuesses().then((saved) => {
+      if (!cancelled) setAiGuesses(saved);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible]);
+
+  // Ask the AI once per open about merchants nothing else could place.
+  useEffect(() => {
+    if (!visible || asking) return;
+    const toAsk = merchantsToAsk(groups).filter((entry) => !askedKeys.current.has(entry.key));
+    if (toAsk.length === 0 || categoryOptions.length === 0) return;
+    for (const entry of toAsk) askedKeys.current.add(entry.key);
+    setAsking(true);
+    setAiNote(null);
+    const keyByName = new Map(toAsk.map((entry) => [entry.merchant, entry.key]));
+    categorizationService
+      .guessMerchants(
+        toAsk.map((entry) => entry.merchant),
+        categoryOptions.filter((option) => option.category !== 'Income')
+      )
+      .then(async (guesses) => {
+        const saved = await loadSavedGuesses();
+        for (const guess of guesses) {
+          const key = keyByName.get(guess.merchant);
+          if (key) saved[key] = { category: guess.category, subcategory: guess.subcategory, confidence: guess.confidence };
+        }
+        await AsyncStorage.setItem(AI_GUESSES_KEY, JSON.stringify(saved));
+        setAiGuesses(saved);
+      })
+      .catch((error: unknown) => {
+        setAiNote(error instanceof Error ? error.message : 'Penny could not guess right now.');
+      })
+      .finally(() => setAsking(false));
+  }, [visible, asking, groups, categoryOptions]);
+
+  const choiceFor = (group: ReviewGroup): MerchantChoice | null => picked[group.key] ?? group.suggestion;
+
+  const accept = (group: ReviewGroup) => {
+    const choice = choiceFor(group);
+    if (!choice) return;
+    onApplyGroup(group.ids, choice.category, choice.subcategory);
+    setOpenPicker(null);
+  };
+
+  const acceptAll = () => {
+    for (const group of sure) {
+      if (group.suggestion) onApplyGroup(group.ids, group.suggestion.category, group.suggestion.subcategory);
+    }
+  };
+
+  const sureCount = sure.reduce((sum, group) => sum + group.ids.length, 0);
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.overlay}>
+        <View style={[styles.sheet, { backgroundColor: theme.backgroundElement, borderColor: theme.borderStrong }]}>
+          <View style={styles.header}>
+            <View style={styles.headerCopy}>
+              <ThemedText type="section">Sort by merchant</ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">
+                {rows.length} left to review · {groups.length} merchants
+              </ThemedText>
+            </View>
+            <Pressable onPress={onClose} hitSlop={10}>
+              <ThemedText type="smallBold" themeColor="textSecondary" style={styles.close}>
+                ✕
+              </ThemedText>
+            </Pressable>
+          </View>
+
+          {rows.length === 0 ? (
+            <View style={styles.done}>
+              <PennyBadge expression="celebrating" size={72} />
+              <ThemedText type="smallBold">Radar is clear. Every import has a category.</ThemedText>
+              <PillButton tone="primary" onPress={onClose}>
+                Done
+              </PillButton>
+            </View>
+          ) : (
+            <>
+              {sure.length > 0 ? (
+                <View style={[styles.sureBar, { backgroundColor: theme.navy }]}>
+                  <View style={styles.headerCopy}>
+                    <ThemedText type="smallBold" style={{ color: theme.stitch }}>
+                      Penny is sure about {sureCount} {sureCount === 1 ? 'transaction' : 'transactions'}
+                    </ThemedText>
+                    <ThemedText type="small" style={{ color: '#E8E1D4' }}>
+                      {sure.length} {sure.length === 1 ? 'merchant' : 'merchants'} you sorted before, or that are clear
+                    </ThemedText>
+                  </View>
+                  <PillButton tone="primary" onPress={acceptAll}>
+                    Accept all
+                  </PillButton>
+                </View>
+              ) : null}
+
+              {asking ? (
+                <ThemedText type="small" themeColor="textSecondary">
+                  Penny is looking up new merchants…
+                </ThemedText>
+              ) : aiNote ? (
+                <ThemedText type="small" themeColor="textSecondary">
+                  {aiNote}
+                </ThemedText>
+              ) : null}
+
+              <ScrollView style={styles.list} contentContainerStyle={styles.listBody} keyboardShouldPersistTaps="handled">
+                {groups.map((group) => {
+                  const choice = choiceFor(group);
+                  const source = picked[group.key] ? 'Your pick' : group.suggestion ? SOURCE_LABEL[group.suggestion.source] : 'No guess yet';
+                  const pickerOpen = openPicker === group.key;
+                  return (
+                    <View key={group.key} style={[styles.row, { borderColor: theme.border }]}>
+                      <View style={styles.rowTop}>
+                        <View style={styles.headerCopy}>
+                          <ThemedText type="smallBold" numberOfLines={1}>
+                            {group.merchant} · {group.ids.length}
+                          </ThemedText>
+                          <ThemedText type="small" themeColor="textSecondary">
+                            {formatTransactionMoney(group.total)}
+                          </ThemedText>
+                        </View>
+                        <Pressable
+                          disabled={!choice}
+                          onPress={() => accept(group)}
+                          accessibilityLabel={`Accept ${group.merchant}`}
+                          style={[
+                            styles.check,
+                            { backgroundColor: choice ? theme.success : theme.backgroundSelected, borderColor: theme.border },
+                          ]}>
+                          <ThemedText type="smallBold" style={{ color: choice ? '#FFFFFF' : theme.textSecondary }}>
+                            ✓
+                          </ThemedText>
+                        </Pressable>
+                      </View>
+                      <Pressable
+                        onPress={() => setOpenPicker(pickerOpen ? null : group.key)}
+                        style={[styles.category, { borderColor: theme.border, backgroundColor: theme.background }]}>
+                        <ThemedText type="smallBold" numberOfLines={1} style={styles.categoryText}>
+                          {choice ? choiceLabel(choice) : 'Choose a category'}
+                        </ThemedText>
+                        <ThemedText type="small" themeColor="textSecondary">
+                          {source} {pickerOpen ? '⌃' : '⌄'}
+                        </ThemedText>
+                      </Pressable>
+                      {pickerOpen ? (
+                        <ScrollView nestedScrollEnabled style={[styles.picker, { borderColor: theme.border }]}>
+                          {pickerChoices.map((option) => {
+                            const label = choiceLabel(option);
+                            return (
+                              <Pressable
+                                key={label}
+                                onPress={() => {
+                                  setPicked((current) => ({ ...current, [group.key]: option }));
+                                  setOpenPicker(null);
+                                }}
+                                style={styles.pickerOption}>
+                                <ThemedText type="small">{label}</ThemedText>
+                              </Pressable>
+                            );
+                          })}
+                        </ScrollView>
+                      ) : null}
+                    </View>
+                  );
+                })}
+              </ScrollView>
+
+              {oneAtATime.length > 0 ? (
+                <PillButton onPress={() => onOneAtATime(oneAtATime.map((row) => row.id))}>
+                  {`One at a time (${oneAtATime.length} payments to people or cash)`}
+                </PillButton>
+              ) : null}
+            </>
+          )}
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    backgroundColor: 'rgba(30, 24, 18, 0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: Spacing.three,
+  },
+  sheet: {
+    width: '100%',
+    maxWidth: 560,
+    maxHeight: '90%',
+    borderWidth: 1,
+    borderRadius: Radius.card,
+    padding: Spacing.four,
+    gap: Spacing.three,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  headerCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  close: {
+    fontSize: 17,
+  },
+  done: {
+    alignItems: 'center',
+    gap: Spacing.three,
+    paddingVertical: Spacing.three,
+  },
+  sureBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    borderRadius: Radius.card,
+    padding: Spacing.three,
+  },
+  list: {
+    flexGrow: 0,
+  },
+  listBody: {
+    gap: Spacing.two,
+  },
+  row: {
+    borderWidth: 1,
+    borderRadius: Radius.card,
+    padding: Spacing.three,
+    gap: Spacing.two,
+  },
+  rowTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  check: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  category: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.two,
+    borderWidth: 1,
+    borderRadius: Radius.card,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+  },
+  categoryText: {
+    flexShrink: 1,
+  },
+  picker: {
+    maxHeight: 220,
+    borderWidth: 1,
+    borderRadius: Radius.card,
+  },
+  pickerOption: {
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+  },
+});

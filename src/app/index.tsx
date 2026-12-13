@@ -32,7 +32,9 @@ import {
   planObligationTotals,
   projectGoalPath,
   readRunway,
+  currentAnnualIncomeBasis,
 } from '@/domain/lifetime-utility';
+import { buildObligationViews } from '@/domain/obligations';
 import { daysInMonthOf, formatMoney, formatMonth, safeToSpendToday, todayLocal } from '@/domain/mobile-finance';
 import { pennyInsights } from '@/domain/penny-insights';
 import { useTheme } from '@/hooks/use-theme';
@@ -106,12 +108,33 @@ export default function OverviewScreen() {
     ).toLocaleDateString('en-US', { month: 'short' });
     const nextBillDue = nextBill ? formatBillDue(nextBill, nextBillMonth) : '';
 
+    const obligationViews = buildObligationViews({
+      lines: planLines,
+      inflationRatePct: lifeProfile.inflationRatePct,
+      currentAnnualIncome: currentAnnualIncomeBasis(lifeProfile),
+      expectedAnnualIncome10Yr: lifeProfile.expectedAnnualIncome10Yr,
+      savingsApyPct: lifeProfile.savingsApyPct,
+    });
     const insights = pennyInsights({
       transactions,
       goals,
       flexBudget: safe.flexBudget,
       flexSpent: safe.flexSpent,
       now,
+      philosophy: {
+        lifeStage: lifeProfile.lifeStage,
+        floorConfigured: summary.floorConfigured,
+        floorSecured: summary.floorSecured,
+        inflationRatePct: lifeProfile.inflationRatePct,
+        obligations: obligationViews.map((view) => ({
+          name: view.name,
+          monthly: view.monthly,
+          costTag: view.kind === 'debt' ? view.costTag : 'unknown',
+          realInTenYears: view.series[view.series.length - 1]?.realMonthly ?? view.monthly,
+          shareToday: view.series[0]?.shareOfCareerIncome ?? null,
+          shareInTenYears: view.series[view.series.length - 1]?.shareOfCareerIncome ?? null,
+        })),
+      },
     });
 
     return {

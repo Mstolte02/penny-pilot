@@ -1,5 +1,4 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -14,6 +13,18 @@ import {
 } from 'react-native';
 
 import { ChartValueTable, ExpandableChart } from '@/components/chart-expander';
+import { DebtLineFields } from '@/components/debt-line-fields';
+import {
+  BudgetEditorField,
+  DestinationStat,
+  GoalEditorModal,
+  methodLabel,
+  MethodModal,
+  MoveConfirmModal,
+  PlannedExpenseModal,
+} from '@/components/plan-editors';
+import type { GoalEditorDraft, PlannedExpenseDraft } from '@/components/plan-editors';
+import { RuleRow, StyledBudgetLayout } from '@/components/plan-style-layout';
 import { DueDayField } from '@/components/due-day-field';
 import { FlightPathCard } from '@/components/flight-path-card';
 import { LifetimeSummary } from '@/components/lifetime-summary';
@@ -38,11 +49,13 @@ import type { BudgetStyle } from '@/domain/finance';
 import {
   chooseSavingsProjectionPace,
   householdMonthlyNets,
+  careerIncomeGrowthAnnual,
   lifetimePlanSummary,
   observedMonthlyIncome,
   planObligationTotals,
   projectGoalPath,
 } from '@/domain/lifetime-utility';
+import { fiftyThirtyTwentyAmounts } from '@/domain/obligations';
 import {
   formatMoney,
   formatMonth,
@@ -54,7 +67,6 @@ import {
   forecastLineAmount,
   useFinance,
   type ForecastMethod,
-  type GoalMode,
   type GoalPlan,
   type PlanLine,
   type PlannedExpensePlan,
@@ -69,34 +81,6 @@ const MOVE_AMOUNTS = [25, 50, 100];
 
 // Plain names for the forecast methods. The math (3/6/9/12-month averages and an
 // exponentially weighted average) stays behind the scenes.
-const METHOD_OPTIONS: { label: string; value: ForecastMethod; description: string }[] = [
-  {
-    label: 'Short term',
-    value: 'avg3',
-    description: 'Based on your last few months. Picks up changes quickly.',
-  },
-  {
-    label: 'Medium term',
-    value: 'avg6',
-    description: 'Based on about the last half year. A good fit for most lines.',
-  },
-  {
-    label: 'Long term',
-    value: 'avg9',
-    description: 'Based on most of the past year. One odd month barely moves it.',
-  },
-  {
-    label: 'Annual',
-    value: 'avg12',
-    description: 'Based on a full year, so seasonal costs like holidays even out.',
-  },
-  {
-    label: 'Momentum',
-    value: 'ewma',
-    description: 'Follows where your spending is heading. Recent months count most.',
-  },
-];
-
 const HORIZON_OPTIONS = [
   { label: '1 year', value: 12 },
   { label: '2 years', value: 24 },
@@ -114,7 +98,7 @@ const BUDGET_STYLE_OPTIONS: { label: string; value: BudgetStyle; explainer: stri
     label: '50/30/20',
     value: 'fifty-thirty-twenty',
     explainer:
-      '50% of income to needs, 30% to wants, 20% to savings. Penny checks your plan against those targets below.',
+      '50% of income to needs, 30% to wants, 20% to savings. Debt payments count as needs, with the rate on the line. Penny checks your plan against those targets below.',
   },
   {
     label: 'Zero-based',
@@ -130,35 +114,6 @@ const BUDGET_STYLE_OPTIONS: { label: string; value: BudgetStyle; explainer: stri
   },
 ];
 
-// Section-level classification for the 50/30/20 grade. User-created categories
-// default to "wants" — the conservative read.
-const NEEDS_SECTIONS = new Set([
-  'Essentials',
-  'Debt',
-  'Health',
-  'Home',
-  'Insurance',
-  'Transportation',
-  'Kids & Family',
-]);
-
-type GoalEditorDraft = {
-  id?: string;
-  name: string;
-  target: string;
-  current: string;
-  monthlyTarget: string;
-  targetDate: string;
-  mode: GoalMode;
-};
-
-type PlannedExpenseDraft = {
-  id?: string;
-  name: string;
-  date: string;
-  amount: string;
-};
-
 function monthInputAfter(startDate: string, count: number) {
   const [year, monthNumber] = startDate.split('-').map(Number);
   const date = new Date(year, monthNumber - 1 + count, 1);
@@ -169,10 +124,6 @@ function monthsBetween(startMonth: string, endMonth: string) {
   const [startYear, startNumber] = startMonth.split('-').map(Number);
   const [endYear, endNumber] = endMonth.split('-').map(Number);
   return (endYear - startYear) * 12 + (endNumber - startNumber);
-}
-
-function methodLabel(method: ForecastMethod) {
-  return METHOD_OPTIONS.find((option) => option.value === method)?.label ?? 'Medium term';
 }
 
 function shortMonth(month: string) {
@@ -285,10 +236,12 @@ export default function PlanScreen() {
   const savingsTarget = monthlyIncome - totalCapacity;
   const overCommitted = savingsTarget < 0;
   const methodLine = lines.find((line) => line.id === methodLineId) ?? null;
-  const needsTotal = sections
-    .filter((section) => NEEDS_SECTIONS.has(section.title))
-    .reduce((sum, section) => sum + section.capacity, 0);
-  const wantsTotal = totalCapacity - needsTotal;
+  const ruleBuckets = fiftyThirtyTwentyAmounts(
+    sections.map((section) => ({ title: section.title, amount: section.capacity }))
+  );
+  const needsTotal = ruleBuckets.needs;
+  const wantsTotal = ruleBuckets.wants;
+  const savingsGrade = ruleBuckets.savings + Math.max(0, savingsTarget);
   const activeStyle = BUDGET_STYLE_OPTIONS.find((option) => option.value === budgetStyle);
 
   const pendingAdd =
@@ -486,8 +439,8 @@ export default function PlanScreen() {
     }));
     // Each goal gets only its share of the household pace, at the life-profile APY.
     // Ongoing bills are already inside that pace, so template recurring costs are not applied.
-    const path = savingsGoal
-      ? projectGoalPath({
+    const pathInput = savingsGoal
+      ? {
           goal: savingsGoal,
           goals,
           householdActualMonthly: actualPace,
@@ -497,8 +450,12 @@ export default function PlanScreen() {
           savingsApyPct: lifeProfile.savingsApyPct,
           startDate: todayLocal(),
           horizonMonths: horizon,
-        })
+        }
       : null;
+    const path = pathInput ? projectGoalPath(pathInput) : null;
+    const careerGrowth = careerIncomeGrowthAnnual(lifeProfile);
+    const careerPath =
+      pathInput && careerGrowth !== 0 ? projectGoalPath({ ...pathInput, paceGrowthAnnual: careerGrowth }) : null;
     const points = path?.points ?? [];
     const expenseMonths = new Set(
       plannedExpenses.map((expense) => expense.date.slice(0, 7))
@@ -507,11 +464,19 @@ export default function PlanScreen() {
       .map((point, index) => (expenseMonths.has(point.month) ? index : -1))
       .filter((index) => index >= 0);
 
-    return { points, actualPace, markerIndexes, share: path?.share ?? null };
+    return {
+      points,
+      actualPace,
+      markerIndexes,
+      share: path?.share ?? null,
+      careerGrowth,
+      careerMonth: careerPath?.actualMonth ?? null,
+      flatMonth: path?.actualMonth ?? null,
+    };
   }, [
     goals,
     horizon,
-    lifeProfile.savingsApyPct,
+    lifeProfile,
     lifetime.freeToLive,
     lifetime.incomeSource,
     plannedExpenses,
@@ -644,11 +609,10 @@ export default function PlanScreen() {
               <View style={styles.ruleRows}>
                 <RuleRow label="Needs" actual={needsTotal} target={monthlyIncome * 0.5} />
                 <RuleRow label="Wants" actual={wantsTotal} target={monthlyIncome * 0.3} />
-                <RuleRow
-                  label="Savings"
-                  actual={Math.max(0, savingsTarget)}
-                  target={monthlyIncome * 0.2}
-                />
+                <RuleRow label="Savings" actual={savingsGrade} target={monthlyIncome * 0.2} />
+                <ThemedText type="small" themeColor="textSecondary">
+                  {lifetimeCopy.debtInNeeds}
+                </ThemedText>
               </View>
             ) : null}
             {budgetStyle === 'zero-based' ? (
@@ -729,7 +693,7 @@ export default function PlanScreen() {
               styleValue={budgetStyle}
               sections={sections}
               monthlyIncome={monthlyIncome}
-              savingsTarget={savingsTarget}
+              savingsApyPct={lifeProfile.savingsApyPct}
               onUpdateLine={updateLine}
             />
           ) : null}
@@ -836,6 +800,11 @@ export default function PlanScreen() {
                               onChange={(dueDay) => updateLine(line.id, { dueDay })}
                             />
                           ) : null}
+                          <DebtLineFields
+                            line={line}
+                            savingsApyPct={lifeProfile.savingsApyPct}
+                            onChange={(patch) => updateLine(line.id, patch)}
+                          />
                           <View style={styles.lineControls}>
                             <ToggleChip
                               label="Fixed"
@@ -955,6 +924,16 @@ export default function PlanScreen() {
                   ? ` This goal’s planned pace is ${formatMoney(projection.share.budgetedMonthly)}/mo.`
                   : ''}
               </ThemedText>
+              {projection.careerGrowth !== 0 &&
+              projection.careerMonth &&
+              projection.careerMonth !== projection.flatMonth ? (
+                <ThemedText type="small" themeColor="textSecondary">
+                  Flat income arrives {projection.flatMonth ? formatMonth(projection.flatMonth) : 'after this window'}.
+                  Along your career income curve, {formatMonth(projection.careerMonth)}. {lifetimeCopy.careerCurveNote}{' '}
+                  Pace grows about {Math.round(projection.careerGrowth * 1000) / 10}% a year, from today’s income toward
+                  the 10-year figure on your flight path.
+                </ThemedText>
+              ) : null}
             </View>
             <View style={styles.addActions}>
               <PillButton tone="primary" onPress={() => openGoalEditor()}>
@@ -1199,601 +1178,6 @@ export default function PlanScreen() {
         </KeyboardAvoidingView>
       </Modal>
     </Screen>
-  );
-}
-
-/** One 50/30/20 grade row: plan allocation vs the rule's target share of income. */
-function RuleRow({ label, actual, target }: { label: string; actual: number; target: number }) {
-  const theme = useTheme();
-  const over = actual > target;
-
-  return (
-    <View style={styles.ruleRow}>
-      <ThemedText type="small" style={styles.ruleLabel} numberOfLines={1}>
-        {label}
-      </ThemedText>
-      <View style={styles.ruleBar}>
-        <ProgressBar
-          value={target > 0 ? actual / target : 0}
-          color={over ? theme.warning : theme.success}
-        />
-      </View>
-      <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-        {formatMoney(actual)} / {formatMoney(target)}
-      </ThemedText>
-    </View>
-  );
-}
-
-function StyledBudgetLayout({
-  styleValue,
-  sections,
-  monthlyIncome,
-  savingsTarget,
-  onUpdateLine,
-}: {
-  styleValue: BudgetStyle;
-  sections: { title: string; lines: PlanLine[]; capacity: number }[];
-  monthlyIncome: number;
-  savingsTarget: number;
-  onUpdateLine: (id: string, patch: Partial<PlanLine>) => void;
-}) {
-  const theme = useTheme();
-  const needs = sections.filter((section) => NEEDS_SECTIONS.has(section.title));
-  const wants = sections.filter((section) => !NEEDS_SECTIONS.has(section.title) && section.title !== 'Savings');
-  const savings = sections.filter((section) => section.title === 'Savings' || section.title === 'Debt');
-
-  if (styleValue === 'fifty-thirty-twenty') {
-    const rows = [
-      {
-        label: 'Needs',
-        pct: '50%',
-        icon: 'home' as const,
-        color: chartPalette.steelBlue,
-        target: monthlyIncome * 0.5,
-        sections: needs,
-        blurb: 'Housing, transport, groceries: the keep-the-lights-on money.',
-      },
-      {
-        label: 'Wants',
-        pct: '30%',
-        icon: 'sparkles' as const,
-        color: '#C98A3B',
-        target: monthlyIncome * 0.3,
-        sections: wants,
-        blurb: 'Dining out, subscriptions, and other fun.',
-      },
-      {
-        label: 'Savings & debt',
-        pct: '20%',
-        icon: 'trending-up' as const,
-        color: '#5FA98B',
-        target: monthlyIncome * 0.2,
-        sections: savings,
-        blurb: 'Future-you money: goals, investing, and extra debt payoff.',
-      },
-    ];
-    return (
-      <View style={styles.styleLayout}>
-        {rows.map((row, rowIndex) => {
-          const planned = row.sections.reduce((sum, section) => sum + section.capacity, 0);
-          const target = row.target || planned;
-          const over = target > 0 && planned > target;
-          return (
-            <FadeInUp key={row.label} delay={rowIndex * 70}>
-              <Card style={styles.ruleCard}>
-                <View style={styles.styleLayoutHead}>
-                  <Medal icon={row.icon} color={row.color} size={40} />
-                  <View style={styles.styleLayoutCopy}>
-                    <View style={styles.ruleTitleRow}>
-                      <ThemedText type="section" numberOfLines={1} style={styles.styleLayoutTitle}>
-                        {row.label}
-                      </ThemedText>
-                      <View style={[styles.rulePctBadge, { backgroundColor: `${row.color}2E` }]}>
-                        <ThemedText type="smallBold" style={{ color: row.color, fontSize: 11.5 }}>
-                          {row.pct}
-                        </ThemedText>
-                      </View>
-                    </View>
-                    <ThemedText type="small" themeColor="textSecondary" numberOfLines={2}>
-                      {row.blurb}
-                    </ThemedText>
-                  </View>
-                </View>
-                <View style={styles.ruleAmountRow}>
-                  <ThemedText type="money" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
-                    {formatMoney(planned)}
-                  </ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                    of {formatMoney(target)} target ·{' '}
-                    {over
-                      ? `${formatMoney(planned - target)} over`
-                      : `${formatMoney(target - planned)} of headroom`}
-                  </ThemedText>
-                </View>
-                <ProgressBar value={target > 0 ? planned / target : 0} color={over ? theme.warning : row.color} />
-                <View style={styles.styleLineList}>
-                  {row.sections.flatMap((section) =>
-                    section.lines.map((line) => (
-                      <StyleLineAmountRow
-                        key={line.id}
-                        line={line}
-                        sectionLabel={section.title}
-                        onUpdateLine={onUpdateLine}
-                      />
-                    ))
-                  )}
-                </View>
-              </Card>
-            </FadeInUp>
-          );
-        })}
-      </View>
-    );
-  }
-
-  if (styleValue === 'zero-based') {
-    const assigned = sections.reduce((sum, section) => sum + section.capacity, 0);
-    const toAssign = monthlyIncome - assigned;
-    const balanced = Math.abs(toAssign) < 1;
-    const assignColor = balanced ? theme.success : toAssign < 0 ? theme.danger : theme.warning;
-    return (
-      <FadeInUp>
-        <Card style={styles.zeroCard}>
-          <View style={[styles.zeroAssign, { backgroundColor: `${assignColor}1F`, borderColor: assignColor }]}>
-            <View style={styles.destinationCopy}>
-              <ThemedText type="smallBold" style={{ color: assignColor }}>
-                {balanced ? 'Every dollar assigned ✓' : toAssign < 0 ? 'Over-assigned' : 'To be assigned'}
-              </ThemedText>
-              <ThemedText type="small" themeColor="textSecondary">
-                {balanced
-                  ? 'Income minus what you assign comes out to zero.'
-                  : toAssign < 0
-                    ? 'Trim the amounts below until this reads zero.'
-                    : 'Give these dollars a job below until this reads zero.'}
-              </ThemedText>
-            </View>
-            <ThemedText type="money" style={{ color: assignColor, fontSize: 22 }}>
-              {formatMoney(Math.abs(toAssign))}
-            </ThemedText>
-          </View>
-          {sections.flatMap((section) => section.lines).slice(0, 12).map((line, lineIndex) => {
-            return (
-              <View
-                key={line.id}
-                style={[
-                  styles.zeroRow,
-                  lineIndex % 2 === 1 && { backgroundColor: theme.backgroundSelected },
-                ]}>
-                <View
-                  style={[
-                    styles.zeroRowDot,
-                    { backgroundColor: colorForCategory(line.section, lineIndex) },
-                  ]}
-                />
-                <View style={styles.destinationCopy}>
-                  <ThemedText type="smallBold" numberOfLines={1}>{line.name}</ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                    {line.section}
-                  </ThemedText>
-                </View>
-                <BudgetAmountInput
-                  value={line.amount}
-                  onChange={(amount) => onUpdateLine(line.id, { amount })}
-                />
-              </View>
-            );
-          })}
-        </Card>
-      </FadeInUp>
-    );
-  }
-
-  return (
-    <View style={styles.envelopeGrid}>
-      {sections.flatMap((section) => section.lines.map((line) => ({ section, line }))).slice(0, 10).map(({ section, line }, envelopeIndex) => {
-        const envelopeColor = colorForCategory(section.title, envelopeIndex);
-        return (
-          <FadeInUp
-            key={line.id}
-            delay={Math.min(envelopeIndex * 40, 240)}
-            style={styles.envelopeSlot}>
-            <Card style={styles.envelopeCard}>
-              <View style={[styles.envelopeFlap, { backgroundColor: envelopeColor }]} />
-              <View style={styles.envelopeHead}>
-                <Ionicons name={iconForCategory(section.title)} size={15} color={envelopeColor} />
-                <ThemedText type="smallBold" numberOfLines={1} style={styles.envelopeName}>
-                  {line.name}
-                </ThemedText>
-              </View>
-              <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                {section.title}
-              </ThemedText>
-              <BudgetAmountInput
-                value={line.amount}
-                onChange={(amount) => onUpdateLine(line.id, { amount })}
-                large
-              />
-              <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                in this envelope monthly
-              </ThemedText>
-            </Card>
-          </FadeInUp>
-        );
-      })}
-    </View>
-  );
-}
-
-function StyleLineAmountRow({
-  line,
-  sectionLabel,
-  onUpdateLine,
-}: {
-  line: PlanLine;
-  sectionLabel: string;
-  onUpdateLine: (id: string, patch: Partial<PlanLine>) => void;
-}) {
-  const theme = useTheme();
-
-  return (
-    <View style={[styles.styleLineRow, { borderTopColor: theme.border }]}>
-      <View style={styles.destinationCopy}>
-        <ThemedText type="smallBold" numberOfLines={1}>
-          {line.name}
-        </ThemedText>
-        <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-          {sectionLabel}
-        </ThemedText>
-        {line.type === 'fixed' ? (
-          <DueDayField
-            name={line.name}
-            value={line.dueDay}
-            onChange={(dueDay) => onUpdateLine(line.id, { dueDay })}
-          />
-        ) : null}
-      </View>
-      <BudgetAmountInput
-        value={line.amount}
-        onChange={(amount) => onUpdateLine(line.id, { amount })}
-      />
-    </View>
-  );
-}
-
-function BudgetAmountInput({
-  value,
-  onChange,
-  large = false,
-}: {
-  value: number;
-  onChange: (amount: number) => void;
-  large?: boolean;
-}) {
-  const theme = useTheme();
-
-  return (
-    <TextInput
-      value={String(Math.round(value))}
-      keyboardType="numeric"
-      onChangeText={(text) => onChange(Number(text.replace(/[^0-9.]/g, '')) || 0)}
-      style={[
-        styles.amountInput,
-        large && styles.envelopeAmountInput,
-        {
-          borderColor: theme.border,
-          color: theme.text,
-          backgroundColor: theme.backgroundElement,
-        },
-      ]}
-    />
-  );
-}
-
-function MoveConfirmModal({
-  amount,
-  from,
-  to,
-  onClose,
-  onConfirm,
-}: {
-  amount: number | null;
-  from: string | null;
-  to: string | null;
-  onClose: () => void;
-  onConfirm: () => void;
-}) {
-  const theme = useTheme();
-
-  return (
-    <Modal visible={amount !== null} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.modalOverlay}>
-        <View
-          style={[
-            styles.methodSheet,
-            { backgroundColor: theme.backgroundElement, borderColor: theme.borderStrong },
-          ]}>
-          <View style={styles.confirmHead}>
-            <PennyBadge expression="thinking" size={58} animated={false} />
-            <View style={styles.destinationCopy}>
-              <ThemedText type="section">Move {formatMoney(amount ?? 0)}?</ThemedText>
-              <ThemedText type="small" themeColor="textSecondary">
-                {from} → {to}
-              </ThemedText>
-            </View>
-          </View>
-          <SpeechBubble expression="thinking">
-            Your call. I just want to double-check before I move it.
-          </SpeechBubble>
-          <View style={styles.addActions}>
-            <PillButton tone="primary" onPress={onConfirm}>
-              Confirm move
-            </PillButton>
-            <PillButton onPress={onClose}>Cancel</PillButton>
-          </View>
-        </View>
-      </View>
-    </Modal>
-  );
-}
-
-function GoalEditorModal({
-  draft,
-  onChange,
-  onClose,
-  onSave,
-}: {
-  draft: GoalEditorDraft | null;
-  onChange: (draft: GoalEditorDraft | null) => void;
-  onClose: () => void;
-  onSave: () => void;
-}) {
-  const theme = useTheme();
-  const update = (patch: Partial<GoalEditorDraft>) => {
-    if (!draft) return;
-    onChange({ ...draft, ...patch });
-  };
-
-  return (
-    <Modal visible={draft !== null} transparent animationType="fade" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.modalKeyboard}>
-        <View style={styles.modalOverlay}>
-          <View
-            style={[
-              styles.methodSheet,
-              { backgroundColor: theme.backgroundElement, borderColor: theme.borderStrong },
-            ]}>
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.modalScrollBody}>
-              <ThemedText type="section">{draft?.id ? 'Edit goal' : 'Add goal'}</ThemedText>
-              <BudgetEditorField label="Name" value={draft?.name ?? ''} onChangeText={(value) => update({ name: value })} />
-              <BudgetEditorField
-                label="Current saved"
-                value={draft?.current ?? ''}
-                onChangeText={(value) => update({ current: value })}
-                keyboardType="numeric"
-              />
-              <BudgetEditorField
-                label="Goal amount"
-                value={draft?.target ?? ''}
-                onChangeText={(value) => update({ target: value })}
-                keyboardType="numeric"
-              />
-              <BudgetEditorField
-                label="Monthly plan"
-                value={draft?.monthlyTarget ?? ''}
-                onChangeText={(value) => update({ monthlyTarget: value })}
-                keyboardType="numeric"
-              />
-              <BudgetEditorField
-                label="Need-by month"
-                value={draft?.targetDate ?? ''}
-                onChangeText={(value) => update({ targetDate: value })}
-                placeholder="YYYY-MM"
-              />
-              <View style={styles.chips}>
-                <ToggleChip
-                  label="Track arrival"
-                  selected={draft?.mode === 'track'}
-                  onPress={() => update({ mode: 'track' })}
-                />
-                <ToggleChip
-                  label="Need by date"
-                  selected={draft?.mode === 'deadline'}
-                  onPress={() => update({ mode: 'deadline' })}
-                />
-              </View>
-              <View style={styles.addActions}>
-                <PillButton tone="primary" onPress={onSave}>Save goal</PillButton>
-                <PillButton onPress={onClose}>Cancel</PillButton>
-              </View>
-            </ScrollView>
-          </View>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
-  );
-}
-
-function PlannedExpenseModal({
-  draft,
-  onChange,
-  onClose,
-  onSave,
-}: {
-  draft: PlannedExpenseDraft | null;
-  onChange: (draft: PlannedExpenseDraft | null) => void;
-  onClose: () => void;
-  onSave: () => void;
-}) {
-  const theme = useTheme();
-  const update = (patch: Partial<PlannedExpenseDraft>) => {
-    if (!draft) return;
-    onChange({ ...draft, ...patch });
-  };
-
-  return (
-    <Modal visible={draft !== null} transparent animationType="fade" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.modalKeyboard}>
-        <View style={styles.modalOverlay}>
-          <View
-            style={[
-              styles.methodSheet,
-              { backgroundColor: theme.backgroundElement, borderColor: theme.borderStrong },
-            ]}>
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.modalScrollBody}>
-              <ThemedText type="section">{draft?.id ? 'Edit planned expense' : 'Add planned expense'}</ThemedText>
-              <BudgetEditorField label="Name" value={draft?.name ?? ''} onChangeText={(value) => update({ name: value })} />
-              <BudgetEditorField
-                label="Date"
-                value={draft?.date ?? ''}
-                onChangeText={(value) => update({ date: value })}
-                placeholder="YYYY-MM-DD"
-              />
-              <BudgetEditorField
-                label="Amount"
-                value={draft?.amount ?? ''}
-                onChangeText={(value) => update({ amount: value })}
-                keyboardType="numeric"
-              />
-              <View style={styles.addActions}>
-                <PillButton tone="primary" onPress={onSave}>Save expense</PillButton>
-                <PillButton onPress={onClose}>Cancel</PillButton>
-              </View>
-            </ScrollView>
-          </View>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
-  );
-}
-
-function BudgetEditorField({
-  label,
-  value,
-  onChangeText,
-  placeholder,
-  keyboardType,
-}: {
-  label: string;
-  value: string;
-  onChangeText: (value: string) => void;
-  placeholder?: string;
-  keyboardType?: 'default' | 'numeric';
-}) {
-  const theme = useTheme();
-
-  return (
-    <View style={styles.editorField}>
-      <ThemedText type="smallBold">{label}</ThemedText>
-      <TextInput
-        value={value}
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        placeholderTextColor={theme.textSecondary}
-        keyboardType={keyboardType}
-        style={[
-          styles.editorInput,
-          { borderColor: theme.border, color: theme.text, backgroundColor: theme.background },
-        ]}
-      />
-    </View>
-  );
-}
-
-/**
- * The flexible-amount explainer: plain-language choice between n-month averages
- * and EWMA. This stays visible for budget category tuning; savings projections
- * choose their model behind the scenes.
- */
-function MethodModal({
-  line,
-  onClose,
-  onPick,
-  preview,
-}: {
-  line: PlanLine | null;
-  onClose: () => void;
-  onPick: (method: ForecastMethod) => void;
-  preview: (method: ForecastMethod) => number;
-}) {
-  const theme = useTheme();
-  // The modal is keyed by line id, so initial state resets per line.
-  const [selected, setSelected] = useState<ForecastMethod>(line?.method ?? 'avg6');
-
-  return (
-    <Modal visible={line !== null} transparent animationType="fade" onRequestClose={onClose}>
-      <View style={styles.modalOverlay}>
-        <View
-          style={[
-            styles.methodSheet,
-            { backgroundColor: theme.backgroundElement, borderColor: theme.borderStrong },
-          ]}>
-          <ThemedText type="section">How should Penny set “{line?.name}”?</ThemedText>
-
-          <View style={styles.methodList}>
-            {METHOD_OPTIONS.map((option) => {
-              const on = selected === option.value;
-              return (
-                <Pressable
-                  key={option.value}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected: on }}
-                  onPress={() => setSelected(option.value)}
-                  style={[
-                    styles.methodExplainer,
-                    {
-                      backgroundColor: on ? theme.backgroundElement : theme.backgroundSelected,
-                      borderColor: on ? theme.navy : theme.borderStrong,
-                    },
-                  ]}>
-                  <ThemedText type="smallBold" style={on ? { color: theme.navy } : null}>
-                    {on ? '● ' : '○ '}
-                    {option.label}
-                  </ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary">
-                    {option.description}
-                  </ThemedText>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <ThemedText type="small" themeColor="textSecondary">
-            {methodLabel(selected)} would budget {formatMoney(preview(selected))}/mo here.
-          </ThemedText>
-
-          <View style={styles.addActions}>
-            <PillButton tone="primary" onPress={() => onPick(selected)}>
-              Use {methodLabel(selected)}
-            </PillButton>
-            <PillButton onPress={onClose}>Cancel</PillButton>
-          </View>
-        </View>
-      </View>
-    </Modal>
-  );
-}
-
-function DestinationStat({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.destinationStat}>
-      <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-        {label}
-      </ThemedText>
-      <ThemedText type="money" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
-        {value}
-      </ThemedText>
-    </View>
   );
 }
 

@@ -21,6 +21,7 @@ import {
   normalizeLifeProfile,
   type LifeProfile,
 } from '@/domain/lifetime-utility';
+import { normalizeDebtPlanLines } from '@/domain/obligations';
 import {
   avgForecast,
   ewmaForecast,
@@ -83,6 +84,10 @@ export type PlanLine = {
   match?: [string, string][];
   /** Day of month for a fixed bill. Empty until a transaction or the person confirms one. */
   dueDay?: number | null;
+  /** Outstanding balance on a debt line. Absent on snapshots saved before Wave 2. */
+  balance?: number | null;
+  /** APR as a percent (18.9 means 18.9%). Absent until the person sets one. */
+  apr?: number | null;
 };
 
 export type GoalMode = 'track' | 'deadline';
@@ -284,11 +289,13 @@ function emptyCollections(): Collections {
 
 /** Old account snapshots have no lifeProfile. Missing fields keep the defaults. */
 function collectionsFromPartial(collections: Partial<Collections>): Collections {
-  return {
+  const merged: Collections = {
     ...emptyCollections(),
     ...collections,
     lifeProfile: normalizeLifeProfile(collections.lifeProfile),
   };
+  merged.planLines = Array.isArray(merged.planLines) ? normalizeDebtPlanLines(merged.planLines) : [];
+  return merged;
 }
 
 function seedCollections(): Collections {
@@ -836,7 +843,9 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       const storedPersonalExpenses =
         storedPlannedExpenses?.filter((expense) => !expense.id.startsWith('expense-')) ?? null;
       setTransactionsState(seededTransactions);
-      setPlanLinesState(storedPlanLines ?? seedPlanLines(seededTransactions));
+      setPlanLinesState(
+        storedPlanLines ? normalizeDebtPlanLines(storedPlanLines) : seedPlanLines(seededTransactions)
+      );
       setAdjustmentsState(storedAdjustments ?? {});
       setGoalsState(storedPersonalGoals ?? seedGoals(seededTransactions));
       setPlannedExpensesState(storedPersonalExpenses ?? seedPlannedExpenses());

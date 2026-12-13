@@ -19,6 +19,11 @@ export type TransactionKind = 'income' | 'expense' | 'transfer';
 export type CategoryKind = 'income' | 'fixed' | 'variable' | 'savings' | 'debt' | 'transfer';
 export type CategoryConfidence = 'high' | 'medium' | 'low' | 'none';
 export type BudgetStyle = 'guided-flexible' | 'fifty-thirty-twenty' | 'zero-based' | 'envelopes';
+/**
+ * Where someone is in the life cycle. The value Penny actually uses is stored on
+ * the flight-path profile inside `user_app_state`, so older snapshots stay valid.
+ */
+export type LifeStage = 'launch' | 'build' | 'peak' | 'pre-retirement';
 export type GoalKind =
   | 'home'
   | 'car'
@@ -58,6 +63,8 @@ export interface SetupPreferences {
   selectedGoalKinds: GoalKind[];
   guidanceTone: 'gentle' | 'balanced' | 'direct';
   bankSyncIntent: 'now' | 'later';
+  /** Optional mirror of the flight-path life stage. Not a separate database column. */
+  lifeStage?: LifeStage;
   completedAt: IsoTimestamp | null;
 }
 

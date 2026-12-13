@@ -1,3 +1,4 @@
+import type { LifeStage } from '@/domain/finance';
 import {
   avgForecast,
   forecastMonths,
@@ -44,6 +45,12 @@ export type LifeProfile = {
   inflationRatePct: number;
   /** Savings-account APY, percent. Replaces the old template 4.5% constant. */
   savingsApyPct: number;
+  /**
+   * Life-cycle stage. Drives the runway target, how readily Penny suggests
+   * prepaying manageable debt, and the tone of lifetime-utility notes.
+   * Missing on snapshots saved before Wave 2.
+   */
+  lifeStage: LifeStage;
 };
 
 export function defaultLifeProfile(): LifeProfile {
@@ -56,7 +63,16 @@ export function defaultLifeProfile(): LifeProfile {
     employerMatchPct: null,
     inflationRatePct: DEFAULT_INFLATION_RATE_PCT,
     savingsApyPct: DEFAULT_SAVINGS_APY_PCT,
+    lifeStage: 'launch',
   };
+}
+
+const LIFE_STAGES: readonly LifeStage[] = ['launch', 'build', 'peak', 'pre-retirement'];
+
+export function normalizeLifeStage(value: unknown): LifeStage {
+  return typeof value === 'string' && (LIFE_STAGES as readonly string[]).includes(value)
+    ? (value as LifeStage)
+    : 'launch';
 }
 
 function finiteNumber(value: unknown): number | null {
@@ -98,6 +114,7 @@ export function normalizeLifeProfile(value: unknown): LifeProfile {
     employerMatchPct: optionalPercent(raw.employerMatchPct),
     inflationRatePct: percentOr(raw.inflationRatePct, defaults.inflationRatePct),
     savingsApyPct: percentOr(raw.savingsApyPct, defaults.savingsApyPct),
+    lifeStage: normalizeLifeStage(raw.lifeStage),
   };
 }
 
@@ -112,8 +129,32 @@ export function lifeProfileIsCustomized(profile: LifeProfile): boolean {
     profile.retirementContributionPct != null ||
     profile.employerMatchPct != null ||
     profile.inflationRatePct !== defaults.inflationRatePct ||
-    profile.savingsApyPct !== defaults.savingsApyPct
+    profile.savingsApyPct !== defaults.savingsApyPct ||
+    profile.lifeStage !== defaults.lifeStage
   );
+}
+
+/**
+ * Annual pace growth implied by today's income and expected income in 10 years.
+ * Take-home wins over annual income, matching the rest of the floor math.
+ * Returns 0 when either end is missing, so projections stay flat instead of inventing a raise.
+ */
+export function careerIncomeGrowthAnnual(profile: LifeProfile): number {
+  const current =
+    profile.monthlyTakeHome != null && profile.monthlyTakeHome > 0
+      ? profile.monthlyTakeHome * 12
+      : profile.currentAnnualIncome;
+  const expected = profile.expectedAnnualIncome10Yr;
+  if (current == null || current <= 0 || expected == null || expected <= 0) return 0;
+  const rate = Math.pow(expected / current, 0.1) - 1;
+  return Number.isFinite(rate) ? rate : 0;
+}
+
+/** Annual income Penny uses as "today" on the career curve. 0 when nothing is on file. */
+export function currentAnnualIncomeBasis(profile: LifeProfile): number {
+  if (profile.monthlyTakeHome != null && profile.monthlyTakeHome > 0) return profile.monthlyTakeHome * 12;
+  if (profile.currentAnnualIncome != null && profile.currentAnnualIncome > 0) return profile.currentAnnualIncome;
+  return 0;
 }
 
 /** Monthly rate used by the savings projection. 4.5% APY matches the old template 0.045/12. */
@@ -547,6 +588,8 @@ export function projectGoalPath(input: {
   savingsApyPct: number;
   startDate: string;
   horizonMonths: number;
+  /** Annual growth applied to this goal's share of the savings pace. Omit for a flat pace. */
+  paceGrowthAnnual?: number;
 }): GoalPath {
   const shares = allocateGoalPaces({
     goals: input.goals,
@@ -567,6 +610,7 @@ export function projectGoalPath(input: {
     })),
     recurringExpenses: [],
     apyMonthly: savingsApyMonthlyRate(input.savingsApyPct),
+    paceGrowthAnnual: input.paceGrowthAnnual,
   });
   const actualIndex = points.findIndex((point) => point.actual >= input.goal.target && input.goal.target > 0);
   const budgetedIndex = points.findIndex((point) => point.budgeted >= input.goal.target && input.goal.target > 0);
@@ -627,6 +671,11 @@ export type AffordInput = {
   freeToLive: number;
   floorSecured: boolean;
   floorConfigured: boolean;
+  /**
+   * Months of fixed bills that must remain before Penny suggests spreading a purchase.
+   * Defaults to {@link MINIMUM_RUNWAY_MONTHS}. A life stage can ask for a longer cushion.
+   */
+  minimumRunwayMonths?: number;
 };
 
 function money(value: number) {
@@ -649,6 +698,10 @@ export function goalMonthlyReserve(goals: GoalPaceInput[]): number {
  * floor is secured and at least {@link MINIMUM_RUNWAY_MONTHS} of runway remain.
  */
 export function evaluateAfford(input: AffordInput): AffordEvaluation {
+  const minimumRunway =
+    input.minimumRunwayMonths != null && Number.isFinite(input.minimumRunwayMonths)
+      ? Math.max(0, input.minimumRunwayMonths)
+      : MINIMUM_RUNWAY_MONTHS;
   const flexibleLeft = Math.max(0, input.flexibleRemaining);
   const bustsMonth = input.amount > flexibleLeft + 0.005;
   const overage = Math.max(0, input.amount - flexibleLeft);
@@ -661,7 +714,7 @@ export function evaluateAfford(input: AffordInput): AffordEvaluation {
   const runwayCollapsed = runwayAfter.reason === 'ok' && (runwayAfter.months ?? 0) < 1 && input.amount > 0;
   const runwayTight =
     runwayAfter.reason === 'ok' &&
-    (runwayAfter.months ?? 0) < MINIMUM_RUNWAY_MONTHS &&
+    (runwayAfter.months ?? 0) < minimumRunway &&
     (runwayAfter.months ?? 0) >= 1;
 
   const surplusAfterGoals = input.freeToLive - Math.max(0, input.goalMonthlyReserve);
@@ -699,9 +752,9 @@ export function evaluateAfford(input: AffordInput): AffordEvaluation {
     if ((runwayAfter.months ?? 0) < 1) {
       runwayStatus = 'blocked';
       runwayDetail = `Runway would drop below a month of fixed bills (from ${formatRunwayMonths(runwayBefore.months) || 'unknown'}).`;
-    } else if ((runwayAfter.months ?? 0) < MINIMUM_RUNWAY_MONTHS) {
+    } else if ((runwayAfter.months ?? 0) < minimumRunway) {
       runwayStatus = 'tight';
-      runwayDetail = `Runway would be ${formatRunwayMonths(runwayAfter.months)}, under the ${MINIMUM_RUNWAY_MONTHS}-month cushion.`;
+      runwayDetail = `Runway would be ${formatRunwayMonths(runwayAfter.months)}, under the ${minimumRunway}-month cushion.`;
     } else {
       runwayStatus = 'ok';
       runwayDetail = `Runway stays at ${formatRunwayMonths(runwayAfter.months)} of fixed bills.`;
@@ -754,6 +807,7 @@ export function evaluateAfford(input: AffordInput): AffordEvaluation {
           floorSecured: input.floorSecured,
           floorConfigured: input.floorConfigured,
           runwayBefore,
+          minimumRunwayMonths: minimumRunway,
         })
       )
     : null;
@@ -783,6 +837,7 @@ function spreadOption(input: {
   floorSecured: boolean;
   floorConfigured: boolean;
   runwayBefore: RunwayReading;
+  minimumRunwayMonths: number;
 }): SpreadOption {
   const monthlySlice = input.amount / input.months;
   const surplus = input.freeToLive;
@@ -796,7 +851,7 @@ function spreadOption(input: {
     input.upcomingBillsTotal <= 0 ||
     (cashAfter != null && cashAfter + 0.005 >= input.upcomingBillsTotal);
   const runwayOk =
-    runwayAfter.reason === 'ok' && (runwayAfter.months ?? 0) + 0.005 >= MINIMUM_RUNWAY_MONTHS;
+    runwayAfter.reason === 'ok' && (runwayAfter.months ?? 0) + 0.005 >= input.minimumRunwayMonths;
   const floorOk = input.floorConfigured && input.floorSecured;
   const allowed = fitsSurplus && floorOk && runwayOk && billsOk;
 
@@ -808,7 +863,7 @@ function spreadOption(input: {
   } else if (runwayAfter.reason === 'no-bills') {
     note = 'Add fixed bills so runway is measurable before spreading a purchase.';
   } else if (!runwayOk) {
-    note = `Spreading waits until at least ${MINIMUM_RUNWAY_MONTHS} months of fixed bills stay covered. This would leave ${formatRunwayMonths(runwayAfter.months)}.`;
+    note = `Spreading waits until at least ${input.minimumRunwayMonths} months of fixed bills stay covered. This would leave ${formatRunwayMonths(runwayAfter.months)}.`;
   } else if (!billsOk) {
     note = 'This would leave upcoming bills short, even split across months.';
   } else if (!fitsSurplus) {

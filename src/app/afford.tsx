@@ -9,7 +9,9 @@ import {
   PillButton,
   Screen,
   SpeechBubble,
+  ToggleChip,
 } from '@/components/penny-ui';
+import { ExtraDollarPanel } from '@/components/extra-dollar-panel';
 import { SpreadItOptions } from '@/components/spread-it-options';
 import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
@@ -21,11 +23,13 @@ import {
   liquidCash,
   observedMonthlyIncome,
   planObligationTotals,
+  readRunway,
   unpaidFixedBills,
   type AffordCheckStatus,
   type SpreadMonths,
 } from '@/domain/lifetime-utility';
 import { formatMoney, safeToSpendToday } from '@/domain/mobile-finance';
+import { lifeStagePlan } from '@/domain/obligations';
 import { useTheme } from '@/hooks/use-theme';
 import { planFromLines, useFinance } from '@/services/finance-store';
 
@@ -45,6 +49,7 @@ export default function AffordScreen() {
   const [label, setLabel] = useState('');
   const [ranAmount, setRanAmount] = useState<number | null>(null);
   const [spreadMonths, setSpreadMonths] = useState<SpreadMonths | null>(null);
+  const [mode, setMode] = useState<'purchase' | 'extra'>('purchase');
 
   const safe = useMemo(
     () => safeToSpendToday(planFromLines(planLines), transactions),
@@ -74,8 +79,23 @@ export default function AffordScreen() {
       freeToLive: summary.freeToLive,
       floorSecured: summary.floorSecured,
       floorConfigured: summary.floorConfigured,
+      minimumRunwayMonths: lifeStagePlan(lifeProfile.lifeStage).runwayMonths,
     });
   }, [amount, bankAccounts, goals, lifeProfile, planLines, ranAmount, safe, transactions]);
+
+  const extraContext = useMemo(() => {
+    const totals = planObligationTotals(planLines);
+    const summary = lifetimePlanSummary({
+      profile: lifeProfile,
+      observedMonthlyIncome: observedMonthlyIncome(transactions),
+      fixedObligations: totals.fixedObligations,
+      flexibleBudget: totals.flexibleBudget,
+    });
+    return {
+      summary,
+      runwayMonths: readRunway(liquidCash(bankAccounts).amount, totals.fixedObligations).months,
+    };
+  }, [bankAccounts, lifeProfile, planLines, transactions]);
 
   const chosenSpread = evaluation?.spread?.find((option) => option.months === spreadMonths) ?? null;
   const verdict: Verdict | null = evaluation
@@ -103,13 +123,28 @@ export default function AffordScreen() {
     <Screen
       eyebrow="Forecast"
       title="Can I afford this?"
-      subtitle="Penny checks bills, budget, goals, and runway"
+      subtitle="A purchase check, or where an extra dollar goes"
       mascot={<PennyBadge expression="thinking" />}>
       <ScrollView
         style={styles.panel}
         contentContainerStyle={styles.body}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled">
+        <View style={styles.modeRow}>
+          <ToggleChip label="A purchase" selected={mode === 'purchase'} onPress={() => setMode('purchase')} />
+          <ToggleChip label="Extra dollar" selected={mode === 'extra'} onPress={() => setMode('extra')} />
+        </View>
+        {mode === 'extra' ? (
+          <ExtraDollarPanel
+            lines={planLines}
+            savingsApyPct={lifeProfile.savingsApyPct}
+            floorConfigured={extraContext.summary.floorConfigured}
+            floorSecured={extraContext.summary.floorSecured}
+            runwayMonths={extraContext.runwayMonths}
+            lifeStage={lifeProfile.lifeStage}
+          />
+        ) : (
+          <>
         <FadeInUp>
           <Card style={styles.inputCard}>
             <ThemedText type="small" themeColor="textSecondary">
@@ -197,6 +232,8 @@ export default function AffordScreen() {
             </ThemedText>
           </View>
         )}
+          </>
+        )}
       </ScrollView>
     </Screen>
   );
@@ -209,6 +246,11 @@ const styles = StyleSheet.create({
   body: {
     gap: Spacing.three,
     paddingBottom: PANEL_BOTTOM_INSET,
+  },
+  modeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
   },
   inputCard: {
     gap: Spacing.three,

@@ -1,3 +1,5 @@
+import type { LifeStage } from '@/domain/finance';
+import { philosophyInsights, type DebtCostTag } from '@/domain/obligations';
 import {
   formatMoney,
   mean,
@@ -42,6 +44,21 @@ type InsightInput = {
   flexBudget: number;
   flexSpent: number;
   now?: Date;
+  /** Lifetime-utility context. Omitted callers keep the original spending insights only. */
+  philosophy?: {
+    lifeStage: LifeStage;
+    floorConfigured: boolean;
+    floorSecured: boolean;
+    inflationRatePct: number;
+    obligations: {
+      name: string;
+      monthly: number;
+      costTag: DebtCostTag;
+      realInTenYears: number;
+      shareToday: number | null;
+      shareInTenYears: number | null;
+    }[];
+  };
 };
 
 const CREEP_EXCLUDED = new Set(['Income', 'Transfers', 'Uncategorized']);
@@ -376,5 +393,6 @@ export function pennyInsights(input: InsightInput): PennyInsight[] {
     const insight = generate(input, now);
     if (insight) results.push(insight);
   }
+  if (input.philosophy) results.push(...philosophyInsights(input.philosophy));
   return results.sort((a, b) => b.priority - a.priority);
 }

@@ -44,9 +44,9 @@ export type ConsentRecord = {
 
 /** Human-readable copy for the first-run consent gate, in Penny's voice. */
 export const consentCopy = {
-  title: 'Before we fly',
+  title: 'Before you continue',
   intro:
-    'Penny Pilot handles money data, so here is what happens to yours before you start. Nothing is buried in fine print.',
+    'Penny handles money data, so here is what happens to yours before you start. Nothing is buried in fine print.',
   points: [
     'Without an account, everything stays on this device and Penny never sees it.',
     'If you sign in or connect a bank, your data syncs to our servers so it works across devices.',

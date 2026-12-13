@@ -1,5 +1,14 @@
 import { jwtVerifyOptions } from './http';
-import { encryptAccessToken, decryptAccessToken, shouldYield, accountKind } from './plaid';
+import {
+  DAYS_REQUESTED,
+  accountKind,
+  decryptAccessToken,
+  encryptAccessToken,
+  historyReadyFromStatus,
+  newItemTransactionFields,
+  shouldYield,
+  webhookField,
+} from './plaid';
 
 describe('Plaid token encryption', () => {
   const previous = process.env.PLAID_TOKEN_ENCRYPTION_KEY;
@@ -41,6 +50,31 @@ describe('RS256 function auth', () => {
       key: '-----BEGIN PUBLIC KEY-----\nABC\n-----END PUBLIC KEY-----',
       algorithms: ['RS256'],
     });
+  });
+});
+
+describe('transaction history window', () => {
+  test('a new Item asks for Plaid’s maximum, and update mode does not send a window', () => {
+    expect(DAYS_REQUESTED).toBe(730);
+    expect(newItemTransactionFields(['transactions'])).toEqual({
+      products: ['transactions'],
+      transactions: { days_requested: 730 },
+    });
+  });
+
+  test('the webhook is omitted until the Nhost secret is set', () => {
+    expect(webhookField(undefined)).toEqual({});
+    expect(webhookField('  ')).toEqual({});
+    expect(webhookField(' https://example.test/v1/plaid-webhook ')).toEqual({
+      webhook: 'https://example.test/v1/plaid-webhook',
+    });
+  });
+
+  test('only HISTORICAL_UPDATE_COMPLETE means the backfill can stop', () => {
+    expect(historyReadyFromStatus('HISTORICAL_UPDATE_COMPLETE')).toBe(true);
+    expect(historyReadyFromStatus('INITIAL_UPDATE_COMPLETE')).toBe(false);
+    expect(historyReadyFromStatus('NOT_READY')).toBe(false);
+    expect(historyReadyFromStatus(undefined)).toBe(true);
   });
 });
 

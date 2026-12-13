@@ -77,6 +77,10 @@ export interface BankInstitution {
   logoUrl: string | null;
   status: 'healthy' | 'needs-reconnect' | 'syncing' | 'error';
   lastSyncedAt: IsoTimestamp | null;
+  /** Plaid's transactions_update_status. Null until a sync after this column existed. */
+  transactionsUpdateStatus?: string | null;
+  /** History window requested when the Item was created. Null on connections made before it was stored. */
+  daysRequested?: number | null;
 }
 
 export interface BankAccount {

@@ -36,6 +36,9 @@ Set these in the Nhost project under **Settings → Secrets** (not in the Expo a
 - `PLAID_REDIRECT_URI=https://penny-pilot.net/plaid/oauth`
 - `PLAID_ANDROID_PACKAGE_NAME=com.pennypilot.finance`
 - `PLAID_TOKEN_ENCRYPTION_KEY` from `openssl rand -base64 32`
+- `PLAID_WEBHOOK_URL=https://<subdomain>.functions.<region>.nhost.run/v1/plaid-webhook`
+
+Create the webhook secret before deploying the config that references it. In the Plaid dashboard for this environment, set the same URL as the webhook endpoint so `SYNC_UPDATES_AVAILABLE` and `HISTORICAL_UPDATE` reach Penny. Transactions must stay enabled. Recurring bills use `/transactions/recurring/get`, which is part of Transactions. If Plaid says that product is not ready, Penny detects bills from the transactions instead.
 
 ## 3. Deploy Functions
 
@@ -44,6 +47,7 @@ Connect the GitHub repository. A push deploys:
 - `plaid-create-link-token`
 - `plaid-exchange-public-token`
 - `plaid-sync-transactions`
+- `plaid-webhook`
 - `plaid-remove-item`
 - `delete-account`
 

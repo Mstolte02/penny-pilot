@@ -53,6 +53,9 @@ In **Settings → Secrets**, set:
 | `PLAID_REDIRECT_URI` | `https://penny-pilot.net/plaid/oauth` |
 | `PLAID_ANDROID_PACKAGE_NAME` | `com.pennypilot.finance` |
 | `PLAID_TOKEN_ENCRYPTION_KEY` | `openssl rand -base64 32` |
+| `PLAID_WEBHOOK_URL` | `https://<subdomain>.functions.us-east-1.nhost.run/v1/plaid-webhook` |
+
+Create `PLAID_WEBHOOK_URL` before the deploy that adds it to `nhost.toml`. Nhost renders that file with the secret, and a missing secret fails the functions deploy. The value is the function URL below, with this project's subdomain.
 
 Hasura verifies session tokens with RS256. `nhost.toml` reads `NHOST_JWT_PUBLIC_KEY`, `NHOST_JWT_PRIVATE_KEY`, and `NHOST_JWT_KID`, which the platform creates with the project. Do not add a secret named `HASURA_GRAPHQL_JWT_SECRET`.
 
@@ -117,8 +120,15 @@ Functions deploy with the Git integration. Endpoints:
 - `https://<subdomain>.functions.us-east-1.nhost.run/v1/plaid-create-link-token`
 - `https://<subdomain>.functions.us-east-1.nhost.run/v1/plaid-exchange-public-token`
 - `https://<subdomain>.functions.us-east-1.nhost.run/v1/plaid-sync-transactions`
+- `https://<subdomain>.functions.us-east-1.nhost.run/v1/plaid-webhook`
 - `https://<subdomain>.functions.us-east-1.nhost.run/v1/plaid-remove-item`
 - `https://<subdomain>.functions.us-east-1.nhost.run/v1/delete-account`
+
+`plaid-webhook` is called by Plaid, not by the app. It checks the `Plaid-Verification` signature, then continues `/transactions/sync` for that Item. New links send the webhook URL on the link token. The next sync also calls `/item/webhook/update` so a bank that is already connected starts receiving `SYNC_UPDATES_AVAILABLE` without a new link. Plaid only accepts an https URL.
+
+In the Plaid dashboard, open the API keys / webhook settings for the same environment as `PLAID_ENV` and set the webhook URL to that same `plaid-webhook` address. The link-token field is what each Item uses. The dashboard value is the fallback for any Item that does not get one.
+
+`days_requested` is 730 (24 months) and is sent only when an Item is created. A bank linked earlier keeps the shorter window from that link. Sync now backfills whatever Plaid already prepared for the original window. To ask for 24 months, disconnect that bank and connect it again. Update mode (Reconnect) does not change the window.
 
 Confirm on **Deployments** that the Functions service succeeded. The phone calls them with the user access token. They use the admin secret only on the server to read Plaid ciphertext.
 

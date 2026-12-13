@@ -16,6 +16,30 @@ export const PENDING_REMOVAL_CURSOR = 'pending-removal';
 /** Stop paging before the Starter plan's 10 second function limit kills the request. */
 export const PAGE_TIME_BUDGET_MS = 7000;
 
+/**
+ * Longest history Plaid will attach to a new Item (`transactions.days_requested`).
+ * Plaid only honors this when the Item is created. Update mode and later syncs cannot extend it.
+ */
+export const DAYS_REQUESTED = 730;
+
+/** Plaid's transactions sync status once the full requested history is ready to page through. */
+export function historyReadyFromStatus(status: string | null | undefined) {
+  if (!status) return true;
+  return status === 'HISTORICAL_UPDATE_COMPLETE';
+}
+
+/** Products and history window for a brand-new Item. Omitted in update mode, which keeps the original window. */
+export function newItemTransactionFields(products: string[]) {
+  return { products, transactions: { days_requested: DAYS_REQUESTED } };
+}
+
+/** Link-token and item webhook field. Empty when the Nhost secret is not set yet. */
+export function webhookField(url: string | undefined | null): { webhook: string } | Record<string, never> {
+  const trimmed = typeof url === 'string' ? url.trim() : '';
+  if (!trimmed) return {};
+  return { webhook: trimmed };
+}
+
 export function shouldYield(startedAt: number, hasMore: boolean, now = Date.now()) {
   return hasMore && now - startedAt >= PAGE_TIME_BUDGET_MS;
 }

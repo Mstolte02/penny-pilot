@@ -1,4 +1,5 @@
 import type { ConsentMethod, ConsentType } from '@/constants/consent';
+import type { RecurringStream } from '@/domain/suggested-budget';
 import type { BankFeedRow } from '@/services/bank-feed';
 import type {
   BankAccount,
@@ -52,10 +53,26 @@ export interface BankSyncService {
   listInstitutions(): Promise<BankInstitution[]>;
   /** Revokes the bank at Plaid, then deletes it with its accounts and transactions. */
   removeInstitution(institutionId: Id): Promise<void>;
-  syncTransactions(institutionId: Id): Promise<{ added: number; modified: number; removed: number }>;
+  syncTransactions(institutionId: Id): Promise<{
+    added: number;
+    modified: number;
+    removed: number;
+    partial?: boolean;
+    historicalComplete?: boolean;
+    updateStatus?: string | null;
+  }>;
   listAccounts(): Promise<BankAccount[]>;
-  /** Pulls new transactions for every connected bank. */
-  syncAll(): Promise<{ added: number; modified: number; removed: number }>;
+  /** Pulls new transactions for every connected bank, including history Plaid finished after the link. */
+  syncAll(): Promise<{
+    added: number;
+    modified: number;
+    removed: number;
+    partial?: boolean;
+    historicalComplete?: boolean;
+    updateStatus?: string | null;
+  }>;
+  /** Recurring inflow and outflow streams saved by the last sync, when Plaid has them. */
+  listRecurring(): Promise<RecurringStream[]>;
   /** Every synced bank transaction, with Plaid's category and any server-side review. */
   listBankFeed(): Promise<BankFeedRow[]>;
   /** The phone now owns review, so clear the server-side review flags. */

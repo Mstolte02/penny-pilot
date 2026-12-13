@@ -19,6 +19,9 @@ select_permissions:
         - institution_name
         - status
         - last_synced_at
+        - transactions_update_status
+        - days_requested
+        - recurring_streams
         - created_at
         - updated_at
       filter:

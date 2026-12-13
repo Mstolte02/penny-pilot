@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import { adminGraphql } from './_shared/graphql';
 import { fail, guardRequest, HttpError, json, requireUser } from './_shared/http';
 import {
+  DAYS_REQUESTED,
   encryptAccessToken,
   PENDING_REMOVAL_CURSOR,
   plaidFetch,
@@ -174,6 +175,9 @@ export default async function plaidExchangePublicToken(req: Request, res: Respon
       ...baseRow,
       access_token_ciphertext: await encryptAccessToken(exchanged.access_token),
       status: 'healthy',
+      // Recorded for new Items only. The conflict update columns do not include this,
+      // so a later write cannot pretend an older Item asked for 24 months.
+      days_requested: DAYS_REQUESTED,
     });
     json(res, toInstitution(stored));
   } catch (error) {

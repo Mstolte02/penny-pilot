@@ -34,8 +34,16 @@ import { env } from '@/config/env';
 import { initialSyncChoice, planConflictResolution } from '@/services/cloud-sync';
 import { userFacingError } from '@/services/user-facing-error';
 import { appStateService, authService, bankSyncService } from '@/services';
+import { suggestBudget, applySuggestedPlan, type RecurringStream } from '@/domain/suggested-budget';
 import { buildBankTransactions, type CategorySource } from '@/services/bank-feed';
 import { guessFromRules } from '@/services/category-rules';
+import {
+  HISTORY_PENDING_KEY,
+  HISTORY_PENDING_UNTIL_KEY,
+  HISTORY_PENDING_WINDOW_MS,
+  shouldForceHistorySync,
+} from '@/services/history-sync';
+import { normalizeMerchantKey, rememberedMerchantChoice } from '@/services/merchant-memory';
 
 /**
  * Local persistence for everything the user touches. Backed by AsyncStorage today
@@ -68,6 +76,8 @@ export type BankSyncState = {
 };
 
 const BANK_LAST_SYNC_KEY = 'penny:bankLastSync';
+/** The last budget Penny drafted, so a later history pull can update amounts the person has not changed. */
+export const AUTO_PLAN_KEY = 'penny:autoPlan';
 /** Set while a new bank is connected but its history has not arrived yet. */
 const PLAN_WAITING_FOR_HISTORY_KEY = 'penny:planWaitingForHistory';
 /** Don't hit Plaid more often than this on app open; "Sync now" ignores it. */
@@ -219,6 +229,30 @@ function seedTransactions(): StoredTransaction[] {
   return [];
 }
 
+const TEMPLATE_SECTIONS = new Set(mobileBudgetPlan.sections.map((section) => section.title));
+
+/**
+ * The $0 starter template is not a budget the person built. Matching Plaid categories
+ * onto those line names would file groceries as "Food" instead of the app's categories.
+ */
+function matchingPlanLines(lines: PlanLine[]) {
+  const untouched =
+    lines.length === 0 || lines.every((line) => line.amount === 0 && TEMPLATE_SECTIONS.has(line.section));
+  return untouched ? [] : lines;
+}
+
+function toSuggestedPlanLines(lines: { section: string; name: string; type: 'fixed' | 'flexible'; amount: number }[]): PlanLine[] {
+  return lines.map((line) => ({
+    id: `${line.section}::${line.name}`,
+    section: line.section,
+    name: line.name,
+    type: line.type,
+    amount: line.amount,
+    method: 'avg6' as const,
+    match: [[line.section, line.name]] as [string, string][],
+  }));
+}
+
 function seedPlanLines(transactions: MobileTransaction[]): PlanLine[] {
   const hasHistory = transactions.some((transaction) => transaction.type === 'expense');
   return mobileBudgetPlan.sections.flatMap((section) =>
@@ -262,7 +296,10 @@ const PER_USER_KEYS = [
   DATA_OWNER_KEY,
   CLOUD_SAVED_AT_KEY,
   BANK_LAST_SYNC_KEY,
+  AUTO_PLAN_KEY,
   PLAN_WAITING_FOR_HISTORY_KEY,
+  HISTORY_PENDING_KEY,
+  HISTORY_PENDING_UNTIL_KEY,
   SETUP_COMPLETE_KEY,
   BUDGET_STYLE_KEY,
   WIZARD_STATE_KEY,
@@ -392,50 +429,6 @@ function resolveUpdater<T>(updater: Updater<T>, previous: T): T {
   return typeof updater === 'function' ? (updater as (value: T) => T)(previous) : updater;
 }
 
-function normalizeMerchantKey(item: string) {
-  return item
-    .toLowerCase()
-    .replace(/&/g, ' and ')
-    .replace(/\b\d{1,2}\/\d{1,2}\b/g, ' ')
-    .replace(/\b\d{4,}\b/g, ' ')
-    .replace(/\b(ppd id|web id|transaction#):?\s*\S+/g, ' ')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .replace(
-      /\b(inc|llc|co|corp|company|store|market|mktpl|www|com|bill|payment|sent|money|online|transfer|to|from|the)\b/g,
-      ' '
-    )
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-/**
- * What the user filed this merchant under before. Only human decisions count: imported,
- * manual, or bank rows the user categorized. Auto-categorized bank rows are skipped so a
- * wrong Plaid guess can't reinforce itself.
- */
-function choiceForMerchant(transactions: StoredTransaction[], merchant: string) {
-  const key = normalizeMerchantKey(merchant);
-  if (!key) return null;
-  const counts = new Map<string, { category: string; subcategory: string | null; count: number }>();
-  for (const transaction of transactions) {
-    if (transaction.type !== 'expense' || transaction.source === 'sample') continue;
-    if (transaction.needsReview) continue;
-    if (!transaction.category || transaction.category === 'Uncategorized') continue;
-    if (transaction.source === 'bank' && transaction.categorySource !== 'user') continue;
-    if (normalizeMerchantKey(transaction.item) !== key) continue;
-    const entryKey = `${transaction.category}::${transaction.subcategory ?? ''}`;
-    const entry = counts.get(entryKey) ?? {
-      category: transaction.category,
-      subcategory: transaction.subcategory,
-      count: 0,
-    };
-    entry.count += 1;
-    counts.set(entryKey, entry);
-  }
-  const best = Array.from(counts.values()).sort((a, b) => b.count - a.count)[0];
-  return best ? { category: best.category, subcategory: best.subcategory } : null;
-}
-
 type FinanceStore = {
   ready: boolean;
   transactions: StoredTransaction[];
@@ -469,7 +462,9 @@ type FinanceStore = {
   bankSync: BankSyncState;
   /** Balances from the last successful bank read. Empty until a bank is linked. */
   bankAccounts: BankAccount[];
-  refreshBank: (options?: { sync?: boolean; fillEmptyLines?: boolean }) => Promise<void>;
+  /** Plaid recurring streams from the last sync. The budget draft uses them for fixed bills. */
+  recurringStreams: RecurringStream[];
+  refreshBank: (options?: { sync?: boolean; fillEmptyLines?: boolean; historyPending?: boolean }) => Promise<void>;
   /** Saves to the account, signs out, and clears this user's data from the phone. */
   signOutAndClear: (options?: { skipSave?: boolean }) => Promise<void>;
   /** Clears this user's data from the phone (after the account itself is deleted). */
@@ -497,6 +492,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     message: null,
   });
   const [bankAccounts, setBankAccounts] = useState<BankAccount[]>([]);
+  const [recurringStreams, setRecurringStreams] = useState<RecurringStream[]>([]);
   // The bank merge runs async, so it reads the latest plan from a ref, not a stale closure.
   const planLinesRef = useRef<PlanLine[]>([]);
   planLinesRef.current = planLines;
@@ -504,7 +500,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
   transactionsRef.current = transactions;
   const bankBusy = useRef(false);
 
-  const refreshBank = useCallback(async (options: { sync?: boolean; fillEmptyLines?: boolean } = {}) => {
+  const refreshBank = useCallback(async (options: { sync?: boolean; fillEmptyLines?: boolean; historyPending?: boolean } = {}) => {
     if (env.dataSource !== 'nhost' || bankBusy.current) return;
     bankBusy.current = true;
     try {
@@ -516,46 +512,88 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       }
       setBankSync((previous) => ({ ...previous, status: 'syncing', message: null }));
       let syncNote: string | null = null;
+      let historyPending = options.historyPending;
       if (options.sync) {
         try {
-          await bankSyncService.syncAll();
+          const synced = await bankSyncService.syncAll();
+          if (synced.historicalComplete === true) historyPending = false;
+          else if (synced.historicalComplete === false) historyPending = true;
         } catch (error) {
           // Still show what the server already has; say why it may be stale.
           syncNote = error instanceof Error ? error.message : 'Could not reach your bank just now.';
         }
       }
-      const [rows, accounts] = await Promise.all([
+      const [rows, accounts, rawRecurring] = await Promise.all([
         bankSyncService.listBankFeed(),
         bankSyncService.listAccounts().catch(() => [] as BankAccount[]),
+        bankSyncService.listRecurring().catch(() => [] as RecurringStream[]),
       ]);
       setBankAccounts(accounts);
+      setRecurringStreams(rawRecurring);
       const previous = transactionsRef.current;
-      const merchantChoice = (merchant: string) => choiceForMerchant(previous, merchant);
-      const bankRows = buildBankTransactions(rows, previous, planLinesRef.current, merchantChoice);
+      const merchantChoice = (merchant: string) => rememberedMerchantChoice(previous, merchant);
+      // Recategorize every bank row that the person has not edited. Stored Plaid categories
+      // are still on the server, so an improved map applies to history already downloaded.
+      const bankRows = buildBankTransactions(
+        rows,
+        previous,
+        matchingPlanLines(planLinesRef.current),
+        merchantChoice
+      );
       const next = [...previous.filter((transaction) => transaction.source !== 'bank'), ...bankRows];
       transactionsRef.current = next;
       setTransactionsState(next);
       persistCollection('transactions', next);
-      // A new bank brings the history the plan was missing. Flexible lines still at $0
-      // (the wizard ran before the data came in) take their amount from that history.
-      // This runs right after a link, and on later opens until the history has arrived;
-      // after that, a $0 line is the user's own choice and stays.
+      const storedPending = (await AsyncStorage.getItem(HISTORY_PENDING_KEY).catch(() => null)) === '1';
+      const pendingHistory = historyPending === true || (historyPending !== false && storedPending);
+      if (historyPending === true) {
+        const until = await AsyncStorage.getItem(HISTORY_PENDING_UNTIL_KEY).catch(() => null);
+        const writes = [AsyncStorage.setItem(HISTORY_PENDING_KEY, '1')];
+        if (!until) writes.push(AsyncStorage.setItem(HISTORY_PENDING_UNTIL_KEY, String(Date.now() + HISTORY_PENDING_WINDOW_MS)));
+        await Promise.all(writes).catch(() => undefined);
+      } else if (historyPending === false) {
+        await AsyncStorage.multiRemove([HISTORY_PENDING_KEY, HISTORY_PENDING_UNTIL_KEY]).catch(() => undefined);
+      }
+      const suggestion = suggestBudget(next, rawRecurring);
+      const previousAutoRaw = await AsyncStorage.getItem(AUTO_PLAN_KEY).catch(() => null);
+      let previousAuto: { id: string; amount: number }[] | null = null;
+      if (previousAutoRaw) {
+        try {
+          const parsed = JSON.parse(previousAutoRaw) as { id: string; amount: number }[];
+          if (Array.isArray(parsed)) previousAuto = parsed;
+        } catch {
+          previousAuto = null;
+        }
+      }
+      const blank = planLinesRef.current.length === 0 || planLinesRef.current.every((line) => line.amount === 0);
+      if (suggestion.lines.length > 0 && (blank || previousAuto || pendingHistory || options.fillEmptyLines)) {
+        const drafted = applySuggestedPlan(
+          planLinesRef.current,
+          toSuggestedPlanLines(suggestion.lines),
+          previousAuto,
+          { addLines: blank || pendingHistory || options.fillEmptyLines === true }
+        );
+        const changed =
+          drafted.length !== planLinesRef.current.length ||
+          drafted.some((line, index) => line.amount !== planLinesRef.current[index]?.amount || line.id !== planLinesRef.current[index]?.id);
+        if (changed) {
+          planLinesRef.current = drafted;
+          setPlanLinesState(drafted);
+          persistCollection('planLines', drafted);
+        }
+        await AsyncStorage.setItem(
+          AUTO_PLAN_KEY,
+          JSON.stringify(drafted.map((line) => ({ id: line.id, amount: line.amount })))
+        ).catch(() => undefined);
+      }
+      // A new bank brings the history the plan was missing. This flag only tracks
+      // whether any spending has arrived; the draft above sets the amounts.
       const waitingForHistory =
         options.fillEmptyLines ||
         (await AsyncStorage.getItem(PLAN_WAITING_FOR_HISTORY_KEY).catch(() => null)) === '1';
       if (waitingForHistory) {
         const hasHistory = bankRows.some((transaction) => transaction.type === 'expense');
-        const filled = planLinesRef.current.map((line) =>
-          line.type === 'flexible' && line.amount === 0
-            ? { ...line, amount: forecastLineAmount(line, line.method, next) }
-            : line
-        );
-        if (filled.some((line, index) => line.amount !== planLinesRef.current[index].amount)) {
-          planLinesRef.current = filled;
-          setPlanLinesState(filled);
-          persistCollection('planLines', filled);
-        }
-        await (hasHistory
+        await (hasHistory && historyPending !== true
           ? AsyncStorage.removeItem(PLAN_WAITING_FOR_HISTORY_KEY)
           : AsyncStorage.setItem(PLAN_WAITING_FOR_HISTORY_KEY, '1')
         ).catch(() => undefined);
@@ -587,9 +625,20 @@ export function FinanceProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!ready || env.dataSource !== 'nhost') return;
     const maybeSync = async () => {
-      const last = await AsyncStorage.getItem(BANK_LAST_SYNC_KEY).catch(() => null);
+      const [last, pendingFlag, untilRaw] = await Promise.all([
+        AsyncStorage.getItem(BANK_LAST_SYNC_KEY).catch(() => null),
+        AsyncStorage.getItem(HISTORY_PENDING_KEY).catch(() => null),
+        AsyncStorage.getItem(HISTORY_PENDING_UNTIL_KEY).catch(() => null),
+      ]);
       const stale = !last || Date.now() - new Date(last).getTime() > AUTO_SYNC_EVERY_MS;
-      void refreshBank({ sync: stale });
+      const until = untilRaw ? Number(untilRaw) : null;
+      const sync = shouldForceHistorySync({
+        pending: pendingFlag === '1',
+        pendingUntil: until != null && Number.isFinite(until) ? until : null,
+        now: Date.now(),
+        stale,
+      });
+      void refreshBank({ sync });
     };
     void maybeSync();
     const subscription = AppState.addEventListener('change', (state) => {
@@ -983,6 +1032,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       },
       bankSync,
       bankAccounts,
+      recurringStreams,
       signOutAndClear,
       clearLocal,
       refreshBank,
@@ -1032,6 +1082,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     resolvedReviewIds,
     bankSync,
     bankAccounts,
+    recurringStreams,
     refreshBank,
     signOutAndClear,
     clearLocal,

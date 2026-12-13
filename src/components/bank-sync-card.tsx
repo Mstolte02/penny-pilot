@@ -8,7 +8,9 @@ import { ThemedText } from '@/components/themed-text';
 import { env } from '@/config/env';
 import { Spacing } from '@/constants/theme';
 import type { BankInstitution } from '@/domain/finance';
+import { todayLocal } from '@/domain/mobile-finance';
 import { useTheme } from '@/hooks/use-theme';
+import { shortHistoryNote } from '@/services/history-sync';
 import { bankSyncService } from '@/services';
 import { useFinance } from '@/services/finance-store';
 
@@ -95,6 +97,17 @@ export function BankSyncCard() {
     );
   };
 
+  const oldestBankDate = useMemo(() => {
+    const dates = transactions.filter((transaction) => transaction.source === 'bank').map((transaction) => transaction.date);
+    return dates.sort()[0] ?? null;
+  }, [transactions]);
+  const historyNote = shortHistoryNote({
+    oldestDate: oldestBankDate,
+    statuses: banks.map((bank) => bank.transactionsUpdateStatus),
+    daysRequested: banks.map((bank) => bank.daysRequested),
+    today: todayLocal(),
+  });
+
   const syncing = bankSync.status === 'syncing';
   const statusLine =
     linkStatus ??
@@ -147,6 +160,11 @@ export function BankSyncCard() {
       <ThemedText type="small" themeColor={bankSync.status === 'error' ? 'danger' : 'textSecondary'}>
         {statusLine}
       </ThemedText>
+      {historyNote ? (
+        <ThemedText type="small" themeColor="textSecondary">
+          {historyNote}
+        </ThemedText>
+      ) : null}
       <View style={styles.actions}>
         {stats.total > 0 ? (
           <PillButton tone="primary" disabled={syncing} onPress={() => void refreshBank({ sync: true })}>

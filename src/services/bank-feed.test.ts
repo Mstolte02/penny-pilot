@@ -133,6 +133,58 @@ describe('bank feed mapping', () => {
     expect(transaction.needsReview).toBe(true);
   });
 
+  test('categorizes from Plaid even when no budget line matches yet', () => {
+    const [transaction] = buildBankTransactions([row({ id: 'g2' })], [], [], () => null);
+    expect(transaction.category).toBe('Food and dining');
+    expect(transaction.subcategory).toBe('Groceries');
+    expect(transaction.categorySource).toBe('plaid');
+    expect(transaction.needsReview).toBe(true);
+  });
+
+  test('rebuilds a stored uncategorized row from the Plaid category it already has', () => {
+    const existing: StoredTransaction[] = [
+      {
+        id: 'bank-g1',
+        date: '2026-06-02',
+        item: 'Kroger',
+        moneyIn: 0,
+        moneyOut: 42.5,
+        amount: -42.5,
+        category: 'Uncategorized',
+        subcategory: null,
+        type: 'expense',
+        source: 'bank',
+        categorySource: 'plaid',
+      },
+    ];
+    const [transaction] = buildBankTransactions([row({ id: 'g1' })], existing, [], () => null);
+    expect(transaction.category).toBe('Food and dining');
+    expect(transaction.subcategory).toBe('Groceries');
+  });
+
+  test('uses a keyword, including a counterparty name, when Plaid has no category', () => {
+    const [transaction] = buildBankTransactions(
+      [
+        row({
+          id: 'n1',
+          merchantName: 'CHECKCARD',
+          originalDescription: 'POS DEBIT',
+          pfcPrimary: null,
+          pfcDetailed: null,
+          pfcConfidence: null,
+          counterpartyNames: ['Netflix'],
+        }),
+      ],
+      [],
+      [],
+      () => null
+    );
+    expect(transaction.category).toBe('Subscriptions & Fun');
+    expect(transaction.subcategory).toBe('Streaming');
+    expect(transaction.categorySource).toBe('rules');
+    expect(transaction.needsReview).toBe(true);
+  });
+
   test('a merchant the user already filed does not go back on the radar', () => {
     const [transaction] = buildBankTransactions(
       [row({ id: 'h1', pfcPrimary: null, pfcDetailed: null, pfcConfidence: null })],

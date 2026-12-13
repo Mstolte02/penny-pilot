@@ -299,3 +299,36 @@ export function applySuggestedPlan<T extends AmountLine>(
   }
   return merged;
 }
+
+/**
+ * Which amounts Penny still owns after a draft.
+ * An edited line keeps its previous auto amount, so the next draft can see that
+ * the person changed it. Recording the edited amount would make the following
+ * draft treat that edit as Penny's and replace it.
+ */
+export function rememberAutoPlan(
+  drafted: readonly AmountLine[],
+  suggestion: readonly AmountLine[],
+  previousAuto: readonly AmountLine[] | null
+): AmountLine[] {
+  const suggested = new Map(suggestion.map((line) => [line.id, line.amount]));
+  const prior = new Map((previousAuto ?? []).map((line) => [line.id, line.amount]));
+  const remembered: AmountLine[] = [];
+  for (const line of drafted) {
+    const autoAmount = prior.get(line.id);
+    const suggestedAmount = suggested.get(line.id);
+    // The draft applied this suggestion, including a line the person has not changed.
+    if (suggestedAmount !== undefined && line.amount === suggestedAmount) {
+      remembered.push({ id: line.id, amount: suggestedAmount });
+      continue;
+    }
+    // The amount is neither the old draft nor the new one, so the person set it.
+    // Keep the old draft amount so the next pass can still tell those apart.
+    if (autoAmount !== undefined && line.amount !== autoAmount) {
+      remembered.push({ id: line.id, amount: autoAmount });
+      continue;
+    }
+    if (autoAmount !== undefined) remembered.push({ id: line.id, amount: autoAmount });
+  }
+  return remembered;
+}

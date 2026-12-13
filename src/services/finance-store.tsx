@@ -31,10 +31,16 @@ import {
   type MobileTransaction,
 } from '@/domain/mobile-finance';
 import { env } from '@/config/env';
-import { initialSyncChoice, planConflictResolution } from '@/services/cloud-sync';
+import {
+  budgetIsBlank,
+  canonicalJson,
+  planConflictResolution,
+  planSyncAction,
+  resolveSaveConflict,
+} from '@/services/cloud-sync';
 import { userFacingError } from '@/services/user-facing-error';
 import { appStateService, authService, bankSyncService } from '@/services';
-import { suggestBudget, applySuggestedPlan, type RecurringStream } from '@/domain/suggested-budget';
+import { suggestBudget, applySuggestedPlan, rememberAutoPlan, type RecurringStream } from '@/domain/suggested-budget';
 import { buildBankTransactions, type CategorySource } from '@/services/bank-feed';
 import { guessFromRules } from '@/services/category-rules';
 import {
@@ -287,14 +293,20 @@ function seedPlannedExpenses(): PlannedExpensePlan[] {
 
 /** Whose data is on this phone. A different user signing in never sees it. */
 const DATA_OWNER_KEY = 'penny:dataOwner';
-/** When this phone last saved to the account; compared with the server's copy. */
+/** When this phone last saved to the account. */
 const CLOUD_SAVED_AT_KEY = 'penny:cloudSavedAt';
+/** Canonical snapshot of the last plan this phone successfully synced. */
+const CLOUD_BASE_KEY = 'penny:cloudBase';
+/** Set when the person edits the plan, and cleared when that edit is synced. */
+const PLAN_DIRTY_KEY = 'penny:planDirty';
 const CLOUD_SAVE_DELAY_MS = 3000;
 
 /** Everything on the phone that belongs to one user, cleared on sign-out. */
 const PER_USER_KEYS = [
   DATA_OWNER_KEY,
   CLOUD_SAVED_AT_KEY,
+  CLOUD_BASE_KEY,
+  PLAN_DIRTY_KEY,
   BANK_LAST_SYNC_KEY,
   AUTO_PLAN_KEY,
   PLAN_WAITING_FOR_HISTORY_KEY,
@@ -384,9 +396,8 @@ async function restorePrefs(prefs: CloudSnapshot['prefs']) {
   await Promise.all(writes).catch(() => undefined);
 }
 
-/** True when the phone holds something the user made, not just first-run seeds. */
-async function hasUserData(collections: Collections) {
-  const setupComplete = await AsyncStorage.getItem(SETUP_COMPLETE_KEY).catch(() => null);
+/** True when the collections hold something the user made, not just first-run seeds. */
+function collectionsHaveUserWork(collections: Collections, setupComplete: string | null) {
   return Boolean(
     setupComplete ||
       collections.goals.length > 0 ||
@@ -399,6 +410,41 @@ async function hasUserData(collections: Collections) {
       ) ||
       lifeProfileIsCustomized(collections.lifeProfile)
   );
+}
+
+/** True when the phone holds something the user made, not just first-run seeds. */
+async function hasUserData(collections: Collections) {
+  const setupComplete = await AsyncStorage.getItem(SETUP_COMPLETE_KEY).catch(() => null);
+  return collectionsHaveUserWork(collections, setupComplete);
+}
+
+/** The shape that is compared and saved. Bank rows the user did not categorize stay out. */
+function normalizeStoredSnapshot(snapshot: CloudSnapshot): CloudSnapshot {
+  const collections = collectionsFromPartial(snapshot.collections);
+  collections.transactions = collections.transactions.filter(
+    (transaction) => transaction.source !== 'bank' || transaction.categorySource === 'user'
+  );
+  return {
+    version: 1,
+    collections,
+    prefs: {
+      setupComplete: snapshot.prefs?.setupComplete ?? null,
+      budgetStyle: snapshot.prefs?.budgetStyle ?? null,
+    },
+  };
+}
+
+function storedSnapshotBody(snapshot: CloudSnapshot) {
+  return canonicalJson(normalizeStoredSnapshot(snapshot));
+}
+
+function workOfSnapshot(snapshot: CloudSnapshot) {
+  const collections = collectionsFromPartial(snapshot.collections);
+  return {
+    collections,
+    hasUserWork: collectionsHaveUserWork(collections, snapshot.prefs?.setupComplete ?? null),
+    budgetBlank: budgetIsBlank(collections.planLines.map((line) => line.amount)),
+  };
 }
 
 /** This phone has its own plan and the account has another. Only the user can choose. */
@@ -499,9 +545,25 @@ export function FinanceProvider({ children }: PropsWithChildren) {
   const transactionsRef = useRef<StoredTransaction[]>([]);
   transactionsRef.current = transactions;
   const bankBusy = useRef(false);
+  /** False until the account copy has been adopted. Derived drafts wait for that. */
+  const syncReady = useRef(false);
+  const bankFollowUp = useRef<{ sync?: boolean; fillEmptyLines?: boolean; historyPending?: boolean } | null>(null);
+  const [syncEpoch, setSyncEpoch] = useState(0);
 
-  const refreshBank = useCallback(async (options: { sync?: boolean; fillEmptyLines?: boolean; historyPending?: boolean } = {}) => {
-    if (env.dataSource !== 'nhost' || bankBusy.current) return;
+  const refreshBank = useCallback(async (incoming: { sync?: boolean; fillEmptyLines?: boolean; historyPending?: boolean } = {}) => {
+    if (env.dataSource !== 'nhost') return;
+    const options = {
+      sync: Boolean(incoming.sync || bankFollowUp.current?.sync),
+      fillEmptyLines: Boolean(incoming.fillEmptyLines || bankFollowUp.current?.fillEmptyLines),
+      historyPending: incoming.historyPending ?? bankFollowUp.current?.historyPending,
+    };
+    bankFollowUp.current = null;
+    // The launch draft used to run beside the account sync and mark the cache dirty
+    // before the saved plan was adopted. Hold it until that adoption finishes.
+    if (!syncReady.current || bankBusy.current) {
+      bankFollowUp.current = options;
+      return;
+    }
     bankBusy.current = true;
     try {
       const user = await authService.getCurrentUser().catch(() => null);
@@ -583,7 +645,13 @@ export function FinanceProvider({ children }: PropsWithChildren) {
         }
         await AsyncStorage.setItem(
           AUTO_PLAN_KEY,
-          JSON.stringify(drafted.map((line) => ({ id: line.id, amount: line.amount })))
+          JSON.stringify(
+            rememberAutoPlan(
+              drafted,
+              toSuggestedPlanLines(suggestion.lines),
+              previousAuto
+            )
+          )
         ).catch(() => undefined);
       }
       // A new bank brings the history the plan was missing. This flag only tracks
@@ -618,12 +686,18 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       }));
     } finally {
       bankBusy.current = false;
+      const next = bankFollowUp.current;
+      if (next) {
+        bankFollowUp.current = null;
+        void refreshBank(next);
+      }
     }
   }, []);
 
   // Sync on launch and whenever the app comes back to the foreground, at most every 10 minutes.
+  // Launch waits until the account plan is in place, so a draft cannot replace it.
   useEffect(() => {
-    if (!ready || env.dataSource !== 'nhost') return;
+    if (!ready || syncEpoch === 0 || env.dataSource !== 'nhost') return;
     const maybeSync = async () => {
       const [last, pendingFlag, untilRaw] = await Promise.all([
         AsyncStorage.getItem(BANK_LAST_SYNC_KEY).catch(() => null),
@@ -645,11 +719,11 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       if (state === 'active') void maybeSync();
     });
     return () => subscription.remove();
-  }, [ready, refreshBank]);
+  }, [ready, syncEpoch, refreshBank]);
 
   // ---- Saved to the account -------------------------------------------------------------
-  // The plan, goals, categories and imports are saved to the signed-in user's account, so a
-  // reinstall or a new phone gets them back. Local storage stays the working copy.
+  // The signed-in account is the source of truth. Local storage is a cache of the last
+  // synced plan plus any edits that have not been saved yet. Edits save on their own.
 
   const latest = useRef<Collections>(emptyCollections());
   latest.current = {
@@ -667,9 +741,22 @@ export function FinanceProvider({ children }: PropsWithChildren) {
   const cloudUser = useRef<string | null>(null);
   const cloudTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastPushed = useRef<string | null>(null);
+  /** Canonical snapshot of the last successful sync. Null until this phone has synced. */
+  const baselineBody = useRef<string | null>(null);
   /** Version of the server row this phone last read or wrote. Null until the first insert. */
   const cloudVersion = useRef<number | null>(null);
+  /** True after the person edits, until that edit is what the account has. */
+  const userEdited = useRef(false);
   const conflictOpen = useRef(false);
+  /** One save at a time. A second launch write used to lose the version check and ask. */
+  const saveQueue = useRef(Promise.resolve());
+  /** User id whose reconcile is in flight or finished. Stops the auth listener starting two. */
+  const reconcileFor = useRef<string | null>(null);
+
+  const markUserEdited = useCallback(() => {
+    userEdited.current = true;
+    AsyncStorage.setItem(PLAN_DIRTY_KEY, '1').catch(() => undefined);
+  }, []);
 
   const applyCollections = useCallback((collections: Partial<Collections>) => {
     const next = collectionsFromPartial(collections);
@@ -689,57 +776,109 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     for (const key of COLLECTION_KEYS) persistCollection(key, next[key] as never);
   }, []);
 
+  const rememberSync = useCallback(async (body: string, savedAt: string, version: number, clearDirty: boolean) => {
+    lastPushed.current = body;
+    baselineBody.current = body;
+    cloudVersion.current = version;
+    const writes: Promise<unknown>[] = [
+      AsyncStorage.setItem(CLOUD_SAVED_AT_KEY, savedAt),
+      AsyncStorage.setItem(CLOUD_BASE_KEY, body),
+    ];
+    if (clearDirty) {
+      userEdited.current = false;
+      writes.push(AsyncStorage.removeItem(PLAN_DIRTY_KEY));
+    }
+    await Promise.all(writes).catch(() => undefined);
+  }, []);
+
   const restoreCloud = useCallback(async (snapshot: CloudSnapshot, savedAt: string, version: number) => {
     applyCollections(snapshot.collections ?? {});
     await restorePrefs(snapshot.prefs);
-    lastPushed.current = JSON.stringify(snapshot);
-    cloudVersion.current = version;
-    await AsyncStorage.setItem(CLOUD_SAVED_AT_KEY, savedAt).catch(() => undefined);
+    // The phone's draft memory can describe a different budget than the one just
+    // restored. Drop it so the next draft fills empty lines and leaves saved amounts.
+    await AsyncStorage.removeItem(AUTO_PLAN_KEY).catch(() => undefined);
+    await rememberSync(storedSnapshotBody(snapshot), savedAt, version, true);
     // The wizard may be on screen because this phone looked new. Go to the restored plan.
     if (snapshot.prefs?.setupComplete) router.navigate('/');
-  }, [applyCollections]);
+  }, [applyCollections, rememberSync]);
 
   const pushToCloud = useCallback(async () => {
-    if (cloudTimer.current) {
-      clearTimeout(cloudTimer.current);
-      cloudTimer.current = null;
-    }
-    if (!cloudUser.current) return;
-    const snapshot = await buildSnapshot(latest.current);
-    const body = JSON.stringify(snapshot);
-    if (body === lastPushed.current) return;
-
-    const remember = async (updatedAt: string, version: number) => {
-      lastPushed.current = body;
-      cloudVersion.current = version;
-      await AsyncStorage.setItem(CLOUD_SAVED_AT_KEY, updatedAt).catch(() => undefined);
-    };
-
-    const write = (expectedVersion: number | null) => appStateService.save(snapshot, expectedVersion);
-    let result = await write(cloudVersion.current);
-    if (result.status === 'conflict') {
-      if (conflictOpen.current) {
-        // Another prompt is already open. Try this newer snapshot after it finishes.
-        cloudTimer.current = setTimeout(() => {
-          pushToCloud().catch(() => undefined);
-        }, CLOUD_SAVE_DELAY_MS);
-        return;
+    const run = async () => {
+      if (cloudTimer.current) {
+        clearTimeout(cloudTimer.current);
+        cloudTimer.current = null;
       }
-      conflictOpen.current = true;
-      try {
-        const action = planConflictResolution(await askRestoreOrKeep(result.updatedAt), result);
-        if (action.type === 'restore') {
-          const remoteSnapshot = parseSnapshot(action.state);
-          if (remoteSnapshot) await restoreCloud(remoteSnapshot, action.updatedAt, action.version);
+      if (!syncReady.current || !cloudUser.current) return;
+
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const snapshot = normalizeStoredSnapshot(await buildSnapshot(latest.current));
+        const body = canonicalJson(snapshot);
+        if (body === lastPushed.current) return;
+
+        const result = await appStateService.save(snapshot, cloudVersion.current);
+        if (result.status === 'saved') {
+          const latestBody = storedSnapshotBody(await buildSnapshot(latest.current));
+          await rememberSync(body, result.updatedAt, result.version, latestBody === body);
+          if (latestBody === body) return;
+          continue;
+        }
+
+        const remoteSnapshot = parseSnapshot(result.state);
+        const remoteBody = remoteSnapshot ? storedSnapshotBody(remoteSnapshot) : null;
+        const localWork = workOfSnapshot(snapshot);
+        let decision: 'adopt' | 'retry' | 'restore' | 'ask';
+        if (!remoteSnapshot || !remoteBody) {
+          decision = userEdited.current ? 'ask' : 'restore';
+        } else {
+          const remoteWork = workOfSnapshot(remoteSnapshot);
+          decision = resolveSaveConflict({
+            localSnapshot: body,
+            remoteSnapshot: remoteBody,
+            baselineSnapshot: baselineBody.current,
+            localUserEdited: userEdited.current,
+            localHasUserWork: localWork.hasUserWork,
+            remoteHasUserWork: remoteWork.hasUserWork,
+            localBudgetBlank: localWork.budgetBlank,
+          });
+        }
+
+        if (decision === 'adopt' && remoteBody) {
+          const latestBody = storedSnapshotBody(await buildSnapshot(latest.current));
+          await rememberSync(remoteBody, result.updatedAt, result.version, latestBody === remoteBody);
+          if (latestBody === remoteBody) return;
+          continue;
+        }
+        if (decision === 'restore') {
+          if (remoteSnapshot) await restoreCloud(remoteSnapshot, result.updatedAt, result.version);
           return;
         }
-        result = await write(action.expectedVersion);
-      } finally {
-        conflictOpen.current = false;
+        if (decision === 'retry') {
+          cloudVersion.current = result.version;
+          continue;
+        }
+        if (conflictOpen.current) return;
+
+        conflictOpen.current = true;
+        try {
+          const action = planConflictResolution(await askRestoreOrKeep(result.updatedAt), result);
+          if (action.type === 'restore') {
+            if (remoteSnapshot) await restoreCloud(remoteSnapshot, action.updatedAt, action.version);
+            return;
+          }
+          cloudVersion.current = action.expectedVersion;
+        } finally {
+          conflictOpen.current = false;
+        }
       }
-    }
-    if (result.status === 'saved') await remember(result.updatedAt, result.version);
-  }, [restoreCloud]);
+    };
+
+    const queued = saveQueue.current.then(run, run);
+    saveQueue.current = queued.then(
+      () => undefined,
+      () => undefined
+    );
+    return queued;
+  }, [rememberSync, restoreCloud]);
 
   /** Lines up local data with the account when a user signs in (or opens the app signed in). */
   const reconcileWithCloud = useCallback(
@@ -749,33 +888,67 @@ export function FinanceProvider({ children }: PropsWithChildren) {
         // Someone else's data is still on this phone. Never show it, never save it here.
         applyCollections(seedCollections());
         await AsyncStorage.multiRemove(PER_USER_KEYS).catch(() => undefined);
+        userEdited.current = false;
+        baselineBody.current = null;
+        lastPushed.current = null;
       }
+      const [localSavedAt, dirtyFlag, baseline] = await Promise.all([
+        AsyncStorage.getItem(CLOUD_SAVED_AT_KEY).catch(() => null),
+        AsyncStorage.getItem(PLAN_DIRTY_KEY).catch(() => null),
+        AsyncStorage.getItem(CLOUD_BASE_KEY).catch(() => null),
+      ]);
+      userEdited.current = dirtyFlag === '1' || userEdited.current;
+      baselineBody.current = baseline;
+
       const remote = await appStateService.load();
-      const localSavedAt = await AsyncStorage.getItem(CLOUD_SAVED_AT_KEY).catch(() => null);
-      const localHasData = await hasUserData(latest.current);
       const remoteSnapshot = remote ? parseSnapshot(remote.state) : null;
-      let choice: 'restore' | 'push' = 'push';
-      if (remote && remoteSnapshot) {
-        const decided = initialSyncChoice({
-          localHasData,
-          sameOwner: owner === userId,
-          localSavedAt,
-          remoteUpdatedAt: remote.updatedAt,
-          confirmOnWebPush: Platform.OS === 'web',
-        });
-        choice = decided === 'ask' ? await askRestoreOrKeep(remote.updatedAt) : decided;
+      const localSnapshot = normalizeStoredSnapshot(await buildSnapshot(latest.current));
+      const localBody = canonicalJson(localSnapshot);
+      const localWork = workOfSnapshot(localSnapshot);
+      const remoteWork = remoteSnapshot ? workOfSnapshot(remoteSnapshot) : null;
+      let action = planSyncAction({
+        localSnapshot: localBody,
+        remoteSnapshot: remoteSnapshot ? storedSnapshotBody(remoteSnapshot) : null,
+        baselineSnapshot: baseline,
+        sameOwner: owner === userId,
+        localUserEdited: userEdited.current,
+        localHasUserWork: localWork.hasUserWork,
+        remoteHasUserWork: remoteWork?.hasUserWork ?? false,
+        remoteIsNewer: Boolean(remote && (!localSavedAt || remote.updatedAt > localSavedAt)),
+        localBudgetBlank: localWork.budgetBlank,
+      });
+
+      if (action === 'ask' && remote) {
+        const choice = await askRestoreOrKeep(remote.updatedAt);
+        action = choice === 'restore' ? 'restore' : 'push';
       }
 
       await AsyncStorage.setItem(DATA_OWNER_KEY, userId).catch(() => undefined);
       cloudUser.current = userId;
       cloudVersion.current = remote?.version ?? null;
-      if (choice === 'restore' && remote && remoteSnapshot) {
-        await restoreCloud(remoteSnapshot, remote.updatedAt, remote.version);
-      } else if (localHasData) {
-        await pushToCloud();
+      syncReady.current = true;
+
+      try {
+        if (action === 'restore' && remote && remoteSnapshot) {
+          await restoreCloud(remoteSnapshot, remote.updatedAt, remote.version);
+        } else if (action === 'push') {
+          await pushToCloud();
+      } else if (remote && remoteSnapshot) {
+        // The first time this phone records a baseline, drop draft memory. An older
+        // draft record stored edited amounts as if Penny had chosen them, and the
+        // next open would replace those edits.
+        if (!baseline) await AsyncStorage.removeItem(AUTO_PLAN_KEY).catch(() => undefined);
+        const currentBody = storedSnapshotBody(await buildSnapshot(latest.current));
+        await rememberSync(localBody, remote.updatedAt, remote.version, currentBody === localBody);
+      }
+      } catch {
+        // The cache is still on the phone. The next edit, or the next launch, tries the save again.
+      } finally {
+        // Bank drafts and later edits wait until the account copy is adopted.
+        setSyncEpoch((epoch) => epoch + 1);
       }
     },
-    [applyCollections, pushToCloud, restoreCloud]
+    [applyCollections, pushToCloud, rememberSync, restoreCloud]
   );
 
   useEffect(() => {
@@ -786,15 +959,24 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       if (!userId) {
         cloudUser.current = null;
         cloudVersion.current = null;
+        syncReady.current = false;
+        reconcileFor.current = null;
         return;
       }
-      if (cloudUser.current === userId) return;
+      // Already lined up, or a second auth callback arrived before the first reconcile finished.
+      if (syncReady.current && cloudUser.current === userId) return;
+      if (reconcileFor.current === userId) return;
+      reconcileFor.current = userId;
       reconcileWithCloud(userId).catch(() => {
         // Offline or the server is down: keep working locally and try again next time.
+        if (cancelled || reconcileFor.current !== userId) return;
+        reconcileFor.current = null;
         cloudUser.current = null;
+        syncReady.current = false;
       });
     };
-    appStateService.currentUserId().then(start).catch(() => undefined);
+    // onAuthChange reports the current user itself. Calling currentUserId() as well
+    // started two reconciles, and the second save opened the plan prompt.
     const unsubscribe = appStateService.onAuthChange(start);
     return () => {
       cancelled = true;
@@ -804,13 +986,14 @@ export function FinanceProvider({ children }: PropsWithChildren) {
 
   // Save a few seconds after the last change, so a burst of edits is one write.
   useEffect(() => {
-    if (!ready || !cloudUser.current) return;
+    if (!ready || syncEpoch === 0 || !syncReady.current || !cloudUser.current) return;
     if (cloudTimer.current) clearTimeout(cloudTimer.current);
     cloudTimer.current = setTimeout(() => {
       pushToCloud().catch(() => undefined);
     }, CLOUD_SAVE_DELAY_MS);
   }, [
     ready,
+    syncEpoch,
     pushToCloud,
     transactions,
     planLines,
@@ -834,6 +1017,10 @@ export function FinanceProvider({ children }: PropsWithChildren) {
   const clearLocal = useCallback(async () => {
     cloudUser.current = null;
     cloudVersion.current = null;
+    syncReady.current = false;
+    reconcileFor.current = null;
+    userEdited.current = false;
+    baselineBody.current = null;
     await clearFinanceData();
     await AsyncStorage.multiRemove(PER_USER_KEYS).catch(() => undefined);
     lastPushed.current = null;
@@ -925,6 +1112,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
 
   const value = useMemo<FinanceStore>(() => {
     const setTransactions = (updater: Updater<StoredTransaction[]>) => {
+      markUserEdited();
       setTransactionsState((previous) => {
         const next = resolveUpdater(updater, previous);
         persistCollection('transactions', next);
@@ -938,6 +1126,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
         set: (updater: (previous: Collections[K]) => Collections[K]) => void
       ) =>
       (updater: Updater<Collections[K]>) => {
+        markUserEdited();
         set((previous) => {
           const next = resolveUpdater(updater, previous);
           persistCollection(key, next);
@@ -1001,6 +1190,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       setGoals: simpleSetter('goals', setGoalsState),
       setPlannedExpenses: simpleSetter('plannedExpenses', setPlannedExpensesState),
       setLifeProfile: (updater) => {
+        markUserEdited();
         setLifeProfileState((previous) => {
           const next = normalizeLifeProfile(resolveUpdater(updater, previous));
           persistCollection('lifeProfile', next);
@@ -1012,12 +1202,14 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       markReviewResolved: (id) => {
         setResolvedReviewIdsState((previous) => {
           if (previous.includes(id)) return previous;
+          markUserEdited();
           const next = [...previous, id];
           persistCollection('resolvedReviewIds', next);
           return next;
         });
       },
       resetToSeeds: async () => {
+        markUserEdited();
         await clearFinanceData();
         const seeded = seedTransactions();
         setTransactionsState(seeded);
@@ -1086,6 +1278,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     refreshBank,
     signOutAndClear,
     clearLocal,
+    markUserEdited,
   ]);
 
   if (!ready) return null;

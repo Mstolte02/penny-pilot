@@ -62,6 +62,8 @@ type ScreenProps = {
   title: string;
   subtitle?: string;
   mascot?: ReactNode;
+  /** Menu on Today. Opens the Hangar. */
+  showMenu?: boolean;
   segments?: Segment[];
   active?: string;
   onSelect?: (value: string) => void;
@@ -83,6 +85,31 @@ function MascotDoor({ children }: PropsWithChildren) {
       onPress={() => router.push('/auth')}
       style={({ pressed }) => [styles.mascotDoor, { opacity: pressed ? 0.7 : 1 }]}>
       {children}
+    </Pressable>
+  );
+}
+
+/** Opens the Hangar toolbox. Inactive tools stay dimmed there, not locked. */
+export function MenuButton() {
+  const router = useRouter();
+  const theme = useTheme();
+
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Hangar"
+      hitSlop={8}
+      onPress={() => router.push('/hangar')}
+      style={({ pressed }) => [
+        styles.settingsButton,
+        {
+          backgroundColor: theme.backgroundElement,
+          borderColor: theme.plateEdge,
+          borderBottomColor: theme.plateEdge,
+          opacity: pressed ? 0.7 : 1,
+        },
+      ]}>
+      <Ionicons name="menu" size={20} color={theme.navy} />
     </Pressable>
   );
 }
@@ -123,6 +150,7 @@ export function Screen({
   title,
   subtitle,
   mascot,
+  showMenu = false,
   segments,
   active,
   onSelect,
@@ -136,7 +164,12 @@ export function Screen({
             eyebrow={eyebrow}
             title={title}
             subtitle={subtitle}
-            action={<SettingsButton />}
+            action={
+              <View style={styles.headerActions}>
+                {showMenu ? <MenuButton /> : null}
+                <SettingsButton />
+              </View>
+            }
             mascot={
               mascot ? (
                 <MascotDoor>
@@ -1145,6 +1178,11 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: Spacing.two,
     right: Spacing.two,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
   },
   mascotDoor: {
     alignSelf: 'flex-end',

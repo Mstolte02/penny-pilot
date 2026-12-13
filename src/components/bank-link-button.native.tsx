@@ -8,10 +8,8 @@ import { bankConnectIntent } from '@/domain/setup-wizard';
 import { useConsent } from '@/hooks/use-consent';
 import { authService, bankSyncService } from '@/services';
 import { useFinance } from '@/services/finance-store';
+import { pullUntilHistoryReady } from '@/services/history-sync';
 import { userFacingError, userFacingMessage } from '@/services/user-facing-error';
-
-/** Delays before each first-sync attempt: right away, then over about a minute. */
-const FIRST_SYNC_WAITS_MS = [0, 4000, 8000, 12000, 16000, 20000];
 
 type BankLinkButtonProps = {
   label?: string;
@@ -59,25 +57,27 @@ export function BankLinkButton({
         onConnected?.();
         return;
       }
-      // A new connection often has no history ready for the first few seconds, and a sync
-      // that early returns nothing. Try again for about a minute before giving up.
-      let added = 0;
-      for (const waitMs of FIRST_SYNC_WAITS_MS) {
-        if (waitMs > 0) {
-          updateStatus(`Waiting for ${institution.name} to send your history...`);
-          await new Promise((resolve) => setTimeout(resolve, waitMs));
-        }
-        const syncResult = await bankSyncService.syncTransactions(institution.id);
-        added += syncResult.added;
-        if (added > 0) break;
-      }
-      // Pull the new rows into the phone right away, sorted against the budget, and give
-      // any $0 plan lines their amounts from the new history.
-      await refreshBank({ fillEmptyLines: true });
-      const message =
-        added > 0
-          ? `${institution.name} synced. ${added} transactions came in. Anything Penny couldn't sort is waiting on your radar.`
-          : `${institution.name} is connected, but your history is still on its way. Penny will pull it in the next time you open the app.`;
+      // The first response is usually the last month or so. Plaid keeps preparing the
+      // rest (up to the days_requested window) and reports it as a later sync. Keep
+      // pulling until that historical update is in, instead of stopping at the first rows.
+      updateStatus(`Pulling history from ${institution.name}...`);
+      const syncResult = await pullUntilHistoryReady(() => bankSyncService.syncTransactions(institution.id), {
+        sleep: (ms) =>
+          new Promise((resolve) => {
+            updateStatus(`Still pulling older transactions from ${institution.name}...`);
+            setTimeout(resolve, ms);
+          }),
+      });
+      // Pull the new rows into the phone right away, sorted against the budget, and draft
+      // a plan from them. If older months are still coming, the next open keeps pulling.
+      await refreshBank({ fillEmptyLines: true, historyPending: syncResult.historicalComplete !== true });
+      const message = syncResult.historicalComplete
+        ? syncResult.added > 0
+          ? `${institution.name} synced. ${syncResult.added} transactions came in. Penny drafted a budget from them. Anything still unsorted is on your radar.`
+          : `${institution.name} is connected. Penny didn't find any transactions in the history Plaid returned.`
+        : syncResult.added > 0
+          ? `${institution.name} synced ${syncResult.added} recent transactions. Older months are still on the way, and Penny will keep pulling them.`
+          : `${institution.name} is connected, but your history is still on its way. Penny will pull it in the background.`;
       updateStatus(message);
       Alert.alert('Bank connected', message);
       onConnected?.();

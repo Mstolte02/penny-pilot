@@ -2,9 +2,7 @@ import type { Request, Response } from 'express';
 
 import { adminGraphql } from './_shared/graphql';
 import { fail, guardRequest, HttpError, json, requireUser } from './_shared/http';
-import { decryptAccessToken, plaidFetch } from './_shared/plaid';
-
-const DAYS_REQUESTED = 365;
+import { decryptAccessToken, newItemTransactionFields, plaidFetch, webhookField } from './_shared/plaid';
 
 export default async function plaidCreateLinkToken(req: Request, res: Response) {
   if (guardRequest(req, res)) return;
@@ -49,9 +47,8 @@ export default async function plaidCreateLinkToken(req: Request, res: Response) 
         language: 'en',
         country_codes: countryCodes,
         user: { client_user_id: user.id, email_address: user.email },
-        ...(accessToken
-          ? { access_token: accessToken }
-          : { products, transactions: { days_requested: DAYS_REQUESTED } }),
+        ...(accessToken ? { access_token: accessToken } : newItemTransactionFields(products)),
+        ...webhookField(process.env.PLAID_WEBHOOK_URL),
         ...oauthReturn,
       }
     );

@@ -173,10 +173,13 @@ export const mockBankSyncService: BankSyncService = {
     };
   },
   async syncTransactions() {
-    return { added: 3, modified: 0, removed: 0 };
+    return { added: 3, modified: 0, removed: 0, historicalComplete: true };
   },
   async syncAll() {
-    return { added: 0, modified: 0, removed: 0 };
+    return { added: 0, modified: 0, removed: 0, historicalComplete: true };
+  },
+  async listRecurring() {
+    return [];
   },
   async listBankFeed() {
     // Demo mode has no bank; the phone's own data is the whole feed.

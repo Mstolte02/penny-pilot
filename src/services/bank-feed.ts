@@ -1,4 +1,11 @@
 import type { PlanLine, StoredTransaction } from '@/services/finance-store';
+import { guessFromRules } from '@/services/category-rules';
+import {
+  chooseCategory,
+  mapPlaidCategory,
+  textForCategorization,
+  type CategoryChoice,
+} from '@/services/plaid-category-map';
 
 /**
  * Bank feed: turns the rows Plaid synced to the server into the phone's own
@@ -8,8 +15,9 @@ import type { PlanLine, StoredTransaction } from '@/services/finance-store';
  *   1. the user's own choice for this transaction (kept across every re-sync),
  *   2. a category the user approved on the server review queue,
  *   3. what the user picked before for the same merchant,
- *   4. Plaid's personal finance category, mapped onto a budget line by name,
- *   5. otherwise "Uncategorized", which puts it on the review radar.
+ *   4. Plaid's personal finance category (a matching budget line, otherwise Penny's own categories),
+ *   5. keyword rules on the merchant, description, and counterparties,
+ *   6. otherwise "Uncategorized", which puts it on the review radar.
  * A Plaid category guess stays on that radar until the person confirms it, the same
  * way a CSV keyword guess does. Transfers and income do not.
  * Transfers between the user's own accounts and card payments never count as spending.
@@ -31,9 +39,11 @@ export type BankFeedRow = {
   pfcPrimary: string | null;
   pfcDetailed: string | null;
   pfcConfidence: string | null;
+  /** Merchant names Plaid put on counterparties, when the description itself is generic. */
+  counterpartyNames?: string[];
 };
 
-export type CategorySource = 'user' | 'server' | 'history' | 'plaid' | 'none';
+export type CategorySource = 'user' | 'server' | 'history' | 'plaid' | 'rules' | 'none';
 
 export type BankTransaction = StoredTransaction & {
   source: 'bank';
@@ -169,6 +179,23 @@ export function lineForPlaidCategory(
   return null;
 }
 
+/** Prefer the person's own line when its name is the category we just picked, so the budget still counts it. */
+function alignToPlan(choice: CategoryChoice, planLines: PlanLine[]): Choice {
+  const sub = choice.subcategory ? lower(choice.subcategory) : '';
+  const cat = lower(choice.category);
+  const exact = planLines.find((line) => lower(line.section) === cat && lower(line.name) === sub);
+  if (exact) return lineTarget(exact);
+  const byName =
+    sub.length >= 5
+      ? planLines.find((line) => {
+          const name = lower(line.name);
+          return name === sub || (name.length >= 5 && (name.includes(sub) || sub.includes(name)));
+        })
+      : undefined;
+  if (byName) return lineTarget(byName);
+  return choice;
+}
+
 /** Maps a category the user approved on the server onto the matching budget line. */
 function lineForServerCategory(
   category: string | null,
@@ -208,7 +235,7 @@ export function bankRowNeedsReview(
   categorySource: CategorySource
 ): boolean {
   if (type !== 'expense') return false;
-  return categorySource === 'plaid' || categorySource === 'none';
+  return categorySource === 'plaid' || categorySource === 'rules' || categorySource === 'none';
 }
 
 /** Money in that is real income. Money in under a spending category is a refund. */
@@ -262,17 +289,25 @@ export function buildBankTransactions(
     } else if (!askEachTime) {
       const server = lineForServerCategory(row.serverCategory, row.serverSubcategory, planLines);
       const history = server ? null : merchantChoice(row.merchantName);
-      const plaid =
-        server || history ? null : lineForPlaidCategory(row.pfcDetailed, row.pfcPrimary, planLines);
       if (server) {
         choice = server;
         categorySource = 'server';
       } else if (history) {
         choice = history;
         categorySource = 'history';
-      } else if (plaid) {
-        choice = plaid;
-        categorySource = 'plaid';
+      } else {
+        const signaled = chooseCategory({
+          planChoice: lineForPlaidCategory(row.pfcDetailed, row.pfcPrimary, planLines),
+          canonical: mapPlaidCategory(row.pfcDetailed, row.pfcPrimary),
+          rules: guessFromRules(
+            textForCategorization([row.merchantName, row.originalDescription, ...(row.counterpartyNames ?? [])])
+          ),
+          confidence: row.pfcConfidence,
+        });
+        if (signaled) {
+          choice = alignToPlan(signaled.choice, planLines);
+          categorySource = signaled.source;
+        }
       }
     }
 

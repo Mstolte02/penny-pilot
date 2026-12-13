@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import type { ComponentProps } from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
@@ -25,6 +25,7 @@ import { BottomTabInset, MaxContentWidth, Radius, Spacing, WizardColors } from '
 import { BUDGET_STYLE_KEY, SETUP_COMPLETE_KEY, WIZARD_STATE_KEY, wizardScript } from '@/constants/penny-voice';
 import type { BudgetStyle, GoalKind, SetupPreferences, UserProfile } from '@/domain/finance';
 import { forecastMonths, formatMoney, monthKey, todayLocal } from '@/domain/mobile-finance';
+import { suggestBudget } from '@/domain/suggested-budget';
 import {
   BANK_CONNECT_STEP,
   SIGN_IN_STEP,
@@ -38,7 +39,7 @@ import {
 import { useConsent } from '@/hooks/use-consent';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { authService, financeDataService } from '@/services';
-import { useFinance, type GoalPlan, type PlanLine } from '@/services/finance-store';
+import { AUTO_PLAN_KEY, useFinance, type GoalPlan, type PlanLine } from '@/services/finance-store';
 import { importFailureNeedsRebuild, pickImportPreview } from '@/services/import-file';
 import { userFacingError } from '@/services/user-facing-error';
 
@@ -190,6 +191,7 @@ export default function SetupScreen() {
     setGoals,
     lifeProfile,
     setLifeProfile,
+    recurringStreams,
   } = useFinance();
   const [step, setStep] = useState(SIGN_IN_STEP);
   const [hydrated, setHydrated] = useState(false);
@@ -222,6 +224,9 @@ export default function SetupScreen() {
   const [importError, setImportError] = useState<string | null>(null);
   const [importSummary, setImportSummary] = useState<string | null>(null);
   const [transform] = useState(() => new Animated.Value(0));
+  const [amountEdits, setAmountEdits] = useState<Record<string, string>>({});
+  /** True once the person changes the packed categories, so a bank draft does not overwrite that. */
+  const packsTouched = useRef(false);
 
   useEffect(() => {
     let mounted = true;
@@ -260,7 +265,12 @@ export default function SetupScreen() {
             if (typeof parsed.version === 'number') savedVersion = parsed.version;
             if (parsed.budgetStyle) setBudgetStyle(parsed.budgetStyle);
             if (parsed.persona) setPersona(parsed.persona);
-            if (parsed.selectedCategories?.length) setSelectedCategories(parsed.selectedCategories);
+            if (parsed.selectedCategories?.length) {
+              setSelectedCategories(parsed.selectedCategories);
+              const personaCategories =
+                personas.find((entry) => entry.id === parsed.persona)?.categories ?? personas[0].categories;
+              if (parsed.selectedCategories.join('|') !== personaCategories.join('|')) packsTouched.current = true;
+            }
             if (parsed.selectedSubcategories) setSelectedSubcategories(parsed.selectedSubcategories);
             if (parsed.syncIntent) setSyncIntent(parsed.syncIntent);
           } catch {
@@ -300,6 +310,26 @@ export default function SetupScreen() {
     ).catch(() => {});
   }, [budgetStyle, hydrated, persona, selectedCategories, selectedSubcategories, step, syncIntent]);
 
+  const suggestion = useMemo(
+    () => suggestBudget(storeTransactions, recurringStreams),
+    [storeTransactions, recurringStreams]
+  );
+
+  useEffect(() => {
+    if (!hydrated || rerun || packsTouched.current || suggestion.lines.length === 0) return;
+    const sections: string[] = [];
+    const subs: Record<string, string[]> = {};
+    for (const line of suggestion.lines) {
+      if (!sections.includes(line.section)) sections.push(line.section);
+      const list = subs[line.section] ?? [];
+      if (!list.includes(line.name)) list.push(line.name);
+      subs[line.section] = list;
+    }
+    setSelectedCategories(sections);
+    setSelectedSubcategories(subs);
+    setCustomCategories(sections.filter((name) => !categoryTemplates.some((category) => category.name === name)));
+  }, [hydrated, rerun, suggestion]);
+
   const signIn = async (provider: 'apple' | 'google') => {
     setSigningIn(true);
     setSignInError(null);
@@ -318,6 +348,7 @@ export default function SetupScreen() {
   };
 
   const applyPersona = (id: string) => {
+    packsTouched.current = true;
     const nextPersona = personas.find((entry) => entry.id === id) ?? personas[0];
     setPersona(nextPersona.id);
     setSelectedCategories(nextPersona.categories);
@@ -333,7 +364,8 @@ export default function SetupScreen() {
     });
   };
 
-  const toggleCategory = (name: string) =>
+  const toggleCategory = (name: string) => {
+    packsTouched.current = true;
     setSelectedCategories((current) => {
       if (current.includes(name)) return current.filter((item) => item !== name);
       setSelectedSubcategories((subcategories) => ({
@@ -345,8 +377,10 @@ export default function SetupScreen() {
       }));
       return [...current, name];
     });
+  };
 
-  const toggleSubcategory = (category: string, subcategory: string) =>
+  const toggleSubcategory = (category: string, subcategory: string) => {
+    packsTouched.current = true;
     setSelectedSubcategories((current) => {
       const packed = current[category] ?? [];
       return {
@@ -356,8 +390,10 @@ export default function SetupScreen() {
           : [...packed, subcategory],
       };
     });
+  };
 
   const addCustomCategory = () => {
+    packsTouched.current = true;
     const name = customCategoryText.trim();
     if (!name) return;
     const exists = [...categoryTemplates.map((category) => category.name), ...customCategories].some(
@@ -445,15 +481,23 @@ export default function SetupScreen() {
         totals[matched === -1 ? fallbackIndex : matched] += transaction.moneyOut;
       }
 
-      return subcategories.map((subcategory, index) => ({
-        id: `${category}::${subcategory}`,
-        section: category,
-        name: subcategory,
-        type: category === 'Housing' || category === 'Debt' ? ('fixed' as const) : ('flexible' as const),
-        amount: Math.round(totals[index] / divisor),
-        method: 'avg6' as const,
-        match: [[category, subcategory]] as [string, string][],
-      }));
+      return subcategories.map((subcategory, index) => {
+        const drafted = suggestion.lines.find((line) => line.section === category && line.name === subcategory);
+        const edited = amountEdits[`${category}::${subcategory}`];
+        const editedAmount =
+          edited !== undefined && edited.trim() !== ''
+            ? Math.round(Number(edited.replace(/[^0-9.]/g, '')) || 0)
+            : null;
+        return {
+          id: `${category}::${subcategory}`,
+          section: category,
+          name: subcategory,
+          type: drafted?.type ?? (category === 'Housing' || category === 'Debt' ? ('fixed' as const) : ('flexible' as const)),
+          amount: editedAmount ?? drafted?.amount ?? Math.round(totals[index] / divisor),
+          method: 'avg6' as const,
+          match: [[category, subcategory]] as [string, string][],
+        };
+      });
     });
   };
 
@@ -526,7 +570,12 @@ export default function SetupScreen() {
       await AsyncStorage.removeItem(WIZARD_STATE_KEY);
     } catch {}
 
-    setPlanLines(buildWizardPlanLines());
+    const approved = buildWizardPlanLines();
+    setPlanLines(approved);
+    await AsyncStorage.setItem(
+      AUTO_PLAN_KEY,
+      JSON.stringify(approved.map((line) => ({ id: line.id, amount: line.amount })))
+    ).catch(() => undefined);
 
     setSaving(false);
     setStep(TRANSFORM_STEP);
@@ -680,8 +729,9 @@ export default function SetupScreen() {
                   {wizardScript.sort}
                 </ThemedText>
                 <ThemedText style={{ color: WizardColors.textSecondary }}>
-                  Pick a preset, then pack the categories and subcategories you want in your
-                  budget. Your picks save as you go.
+                  {suggestion.lines.length > 0
+                    ? 'Penny packed these from your bank. Uncheck anything you do not want. Amounts are on the next spell.'
+                    : 'Pick a preset, then pack the categories and subcategories you want in your budget. Your picks save as you go.'}
                 </ThemedText>
                 <View style={styles.chips}>
                   {personas.map((preset) => (
@@ -694,7 +744,7 @@ export default function SetupScreen() {
                   ))}
                 </View>
                 <View style={styles.categoryGrid}>
-                  {[...categoryTemplates, ...customCategories.map((name) => ({ name, icon: 'add-circle-outline' as IoniconName, subcategories: ['General'] }))].map((category) => (
+                  {[...categoryTemplates, ...customCategories.map((name) => ({ name, icon: 'add-circle-outline' as IoniconName, subcategories: selectedSubcategories[name]?.length ? selectedSubcategories[name] : ['General'] }))].map((category) => (
                     <CategoryPackCard
                       key={category.name}
                       category={category}
@@ -739,9 +789,58 @@ export default function SetupScreen() {
                   {wizardScript.flightPlan}
                 </ThemedText>
                 <ThemedText style={{ color: WizardColors.textSecondary }}>
-                  Pick a budget style to start with and the goals you&apos;re flying toward. Penny
-                  suggests, you decide.
+                  {suggestion.lines.length > 0
+                    ? 'Penny filled this from your bank. Change any amount, then approve. Fixed lines are bills that repeat. The rest is an average month.'
+                    : 'Pick a budget style to start with and the goals you\'re flying toward. Penny suggests, you decide.'}
                 </ThemedText>
+                {suggestion.lines.length > 0 ? (
+                  <PillButton
+                    onPress={() => {
+                      packsTouched.current = true;
+                      const sections: string[] = [];
+                      const subs: Record<string, string[]> = {};
+                      for (const line of suggestion.lines) {
+                        if (!sections.includes(line.section)) sections.push(line.section);
+                        const list = subs[line.section] ?? [];
+                        if (!list.includes(line.name)) list.push(line.name);
+                        subs[line.section] = list;
+                      }
+                      setSelectedCategories(sections);
+                      setSelectedSubcategories(subs);
+                      setCustomCategories(
+                        sections.filter((name) => !categoryTemplates.some((category) => category.name === name))
+                      );
+                    }}>
+                    Use Penny&apos;s draft
+                  </PillButton>
+                ) : null}
+                {suggestion.incomeMonthly > 0 || suggestion.lines.length > 0 ? (
+                  <View style={styles.goalList}>
+                    {suggestion.incomeMonthly > 0 ? (
+                      <ThemedText type="smallBold" style={{ color: WizardColors.text }}>
+                        Paychecks look like {formatMoney(suggestion.incomeMonthly)} a month.
+                      </ThemedText>
+                    ) : null}
+                    {suggestion.lines
+                      .filter(
+                        (line) =>
+                          selectedCategories.includes(line.section) &&
+                          (selectedSubcategories[line.section] ?? []).includes(line.name)
+                      )
+                      .map((line) => {
+                        const key = `${line.section}::${line.name}`;
+                        return (
+                          <WizardField
+                            key={key}
+                            label={`${line.name} · ${line.section}${line.type === 'fixed' ? ' · monthly bill' : ''}`}
+                            value={amountEdits[key] ?? String(line.amount)}
+                            keyboardType="numeric"
+                            onChangeText={(value) => setAmountEdits((current) => ({ ...current, [key]: value }))}
+                          />
+                        );
+                      })}
+                  </View>
+                ) : null}
                 <FlightPathCard
                   profile={lifeProfile}
                   onChange={(patch) => setLifeProfile((current) => ({ ...current, ...patch }))}

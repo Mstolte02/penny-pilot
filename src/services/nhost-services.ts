@@ -27,7 +27,16 @@ import type {
   FinanceDataService,
   ForecastService,
 } from '@/services/contracts';
+import { readRecurringStreams, type RecurringStream } from '@/domain/suggested-budget';
 import type { BankFeedRow } from '@/services/bank-feed';
+import { guessFromRules } from '@/services/category-rules';
+import {
+  chooseCategory,
+  counterpartiesFromPayload,
+  mapPlaidCategory,
+  pfcFromPayload,
+  textForCategorization,
+} from '@/services/plaid-category-map';
 import {
   currentNhostUserId,
   graphql,
@@ -253,6 +262,7 @@ export const nhostBankSyncService: BankSyncService = {
       `query Institutions {
         plaid_items(order_by: {created_at: asc}) {
           id user_id institution_id institution_name status last_synced_at
+          transactions_update_status days_requested
         }
       }`
     );
@@ -265,6 +275,8 @@ export const nhostBankSyncService: BankSyncService = {
       logoUrl: null,
       status: row.status as BankInstitution['status'],
       lastSyncedAt: (row.last_synced_at as string | null) ?? null,
+      transactionsUpdateStatus: (row.transactions_update_status as string | null) ?? null,
+      daysRequested: row.days_requested == null ? null : asNumber(row.days_requested),
     }));
   },
   async removeInstitution(institutionId) {
@@ -307,7 +319,7 @@ export const nhostBankSyncService: BankSyncService = {
         `query Feed($limit: Int!, $offset: Int!) {
           transactions(order_by: [{date: desc}, {id: asc}], limit: $limit, offset: $offset) {
             id date merchant_name original_description amount kind pending excluded_from_budget
-            raw_provider_payload
+            raw_provider_payload plaid_category
             category { name }
             subcategory { name }
           }
@@ -318,10 +330,8 @@ export const nhostBankSyncService: BankSyncService = {
       if (data.transactions.length < 1000) break;
     }
     return rows.map((row) => {
-      const payload = (row.raw_provider_payload ?? {}) as {
-        personal_finance_category?: { primary?: string; detailed?: string; confidence_level?: string };
-      };
-      const pfc = payload.personal_finance_category ?? null;
+      const payload = row.raw_provider_payload ?? {};
+      const pfc = pfcFromPayload(payload, row.plaid_category);
       const category = row.category as { name?: string } | null;
       const subcategory = row.subcategory as { name?: string } | null;
       return {
@@ -335,11 +345,20 @@ export const nhostBankSyncService: BankSyncService = {
         excludedFromBudget: Boolean(row.excluded_from_budget),
         serverCategory: category?.name ?? null,
         serverSubcategory: subcategory?.name ?? null,
-        pfcPrimary: pfc?.primary ?? null,
-        pfcDetailed: pfc?.detailed ?? null,
-        pfcConfidence: pfc?.confidence_level ?? null,
+        pfcPrimary: pfc.primary,
+        pfcDetailed: pfc.detailed,
+        pfcConfidence: pfc.confidence,
+        counterpartyNames: counterpartiesFromPayload(payload),
       };
     });
+  },
+  async listRecurring() {
+    const data = await graphql<{ plaid_items: { recurring_streams: unknown }[] }>(
+      `query Recurring { plaid_items { recurring_streams } }`
+    );
+    const streams: RecurringStream[] = [];
+    for (const item of data.plaid_items) streams.push(...readRecurringStreams(item.recurring_streams));
+    return streams;
   },
   async clearServerReviewQueue() {
     await graphql(
@@ -628,6 +647,31 @@ function mapMerchantRule(row: Record<string, unknown>): MerchantRule {
   };
 }
 
+function findStoredCategory(
+  categories: (Category & { subcategories: Subcategory[] })[],
+  categoryName: string,
+  subcategoryName: string | null
+) {
+  const wantedSub = (subcategoryName ?? '').toLowerCase();
+  const wantedCat = categoryName.toLowerCase();
+  if (wantedSub) {
+    for (const category of categories) {
+      const sub = category.subcategories.find((item) => item.name.toLowerCase() === wantedSub);
+      if (sub) return { categoryId: category.id, subcategoryId: sub.id };
+    }
+  }
+  const ranked = [...categories].sort((a, b) => b.name.length - a.name.length);
+  const category = ranked.find((item) => {
+    const name = item.name.toLowerCase();
+    return name === wantedCat || wantedCat.includes(name) || name.includes(wantedCat);
+  });
+  if (!category) return null;
+  const sub = wantedSub
+    ? category.subcategories.find((item) => item.name.toLowerCase() === wantedSub)
+    : category.subcategories[0];
+  return { categoryId: category.id, subcategoryId: sub?.id ?? null };
+}
+
 export const nhostCategorizationService: CategorizationService = {
   async suggestCategory(transaction): Promise<CategorizationSuggestion> {
     const categories = await nhostFinanceDataService.listCategories();
@@ -652,6 +696,42 @@ export const nhostCategorizationService: CategorizationService = {
         source: 'merchant-rule',
         rationale: 'Matched a merchant rule you previously approved.',
       };
+    }
+    const detail = await graphql<{ transactions: { raw_provider_payload: unknown; plaid_category: unknown }[] }>(
+      `query Pfc($id: uuid!) {
+        transactions(where: {id: {_eq: $id}}, limit: 1) { raw_provider_payload plaid_category }
+      }`,
+      { id: transaction.id }
+    ).catch(() => ({ transactions: [] }));
+    const stored = detail.transactions[0];
+    const pfc = pfcFromPayload(stored?.raw_provider_payload, stored?.plaid_category);
+    const signaled = chooseCategory({
+      planChoice: null,
+      canonical: mapPlaidCategory(pfc.detailed, pfc.primary),
+      rules: guessFromRules(
+        textForCategorization([
+          transaction.merchantName,
+          transaction.originalDescription,
+          ...counterpartiesFromPayload(stored?.raw_provider_payload),
+        ])
+      ),
+      confidence: pfc.confidence,
+    });
+    if (signaled) {
+      const match = findStoredCategory(categories, signaled.choice.category, signaled.choice.subcategory);
+      if (match) {
+        const weak = pfc.confidence ? /LOW|UNKNOWN/i.test(pfc.confidence) : signaled.source !== 'plaid';
+        return {
+          transactionId: transaction.id,
+          ...match,
+          confidence: weak ? 'medium' : 'high',
+          source: signaled.source === 'plaid' ? 'plaid' : 'normalized-merchant',
+          rationale:
+            signaled.source === 'plaid'
+              ? `Plaid filed this as ${signaled.choice.category}${signaled.choice.subcategory ? ` / ${signaled.choice.subcategory}` : ''}.`
+              : 'Matched a keyword on the merchant name.',
+        };
+      }
     }
     return {
       transactionId: transaction.id,

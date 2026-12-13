@@ -32,6 +32,10 @@ value = '{{ secrets.PLAID_ANDROID_PACKAGE_NAME }}'
 name = 'PLAID_TOKEN_ENCRYPTION_KEY'
 value = '{{ secrets.PLAID_TOKEN_ENCRYPTION_KEY }}'
 
+[[global.environment]]
+name = 'PLAID_WEBHOOK_URL'
+value = '{{ secrets.PLAID_WEBHOOK_URL }}'
+
 
 [hasura]
 version = 'v2.48.10-ce'

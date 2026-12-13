@@ -5,14 +5,20 @@ import { fail, guardRequest, HttpError, json, requireUser } from './_shared/http
 import {
   accountKind,
   decryptAccessToken,
+  historyReadyFromStatus,
   normalizeMerchant,
+  PAGE_TIME_BUDGET_MS,
   PENDING_REMOVAL_CURSOR,
   PlaidError,
   plaidFetch,
   RELOGIN_ERROR_CODES,
   removePlaidItem,
   shouldYield,
+  webhookField,
 } from './_shared/plaid';
+import { normalizeRecurringStreams, recurringIsFresh, type StoredRecurringStream } from './_shared/recurring';
+
+const RECURRING_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
 type PlaidAccount = {
   account_id: string;
@@ -41,13 +47,23 @@ type SyncResponse = {
   removed: { transaction_id: string }[];
   next_cursor: string;
   has_more: boolean;
+  transactions_update_status?: string;
 };
-type Counts = { added: number; modified: number; removed: number; partial: boolean };
+type Counts = {
+  added: number;
+  modified: number;
+  removed: number;
+  partial: boolean;
+  historicalComplete: boolean;
+  updateStatus: string | null;
+};
 type Item = {
   id: string;
+  user_id?: string;
   institution_name: string | null;
   access_token_ciphertext: string;
   cursor: string | null;
+  recurring_streams?: unknown;
 };
 
 /**
@@ -93,19 +109,69 @@ function isTransfer(transaction: PlaidTransaction) {
   return Boolean(detailed && TRANSFER_DETAILED.has(detailed));
 }
 
-async function saveCursor(itemId: string, userId: string, cursor: string | null, status: string) {
+async function saveCursor(
+  itemId: string,
+  userId: string,
+  cursor: string | null,
+  status: string,
+  updateStatus: string | null
+) {
+  const at = new Date().toISOString();
+  const set: Record<string, unknown> = { cursor, status, last_synced_at: at, updated_at: at };
+  if (updateStatus) set.transactions_update_status = updateStatus;
   await adminGraphql(
-    `mutation Cursor($id: uuid!, $userId: uuid!, $cursor: String, $status: String!, $at: timestamptz!) {
-      update_plaid_items(
-        where: {id: {_eq: $id}, user_id: {_eq: $userId}}
-        _set: {cursor: $cursor, status: $status, last_synced_at: $at, updated_at: $at}
-      ) { affected_rows }
+    `mutation Cursor($id: uuid!, $userId: uuid!, $set: plaid_items_set_input!) {
+      update_plaid_items(where: {id: {_eq: $id}, user_id: {_eq: $userId}}, _set: $set) { affected_rows }
     }`,
-    { id: itemId, userId, cursor, status, at: new Date().toISOString() }
+    { id: itemId, userId, set }
   );
 }
 
-async function syncItem(userId: string, item: Item, startedAt: number): Promise<Counts> {
+async function rememberWebhook(accessToken: string) {
+  const webhook = webhookField(process.env.PLAID_WEBHOOK_URL);
+  if (!('webhook' in webhook)) return;
+  try {
+    await plaidFetch('/item/webhook/update', { access_token: accessToken, webhook: webhook.webhook });
+  } catch (error) {
+    // A missing or rejected URL must not block the transaction pull.
+    console.error(error);
+  }
+}
+
+async function rememberRecurring(userId: string, item: Item, accessToken: string, force: boolean) {
+  if (!force && recurringIsFresh(item.recurring_streams, Date.now(), RECURRING_MAX_AGE_MS)) return;
+  try {
+    const payload = await plaidFetch<{ inflow_streams?: unknown[]; outflow_streams?: unknown[] }>(
+      '/transactions/recurring/get',
+      { access_token: accessToken }
+    );
+    const streams: StoredRecurringStream[] = normalizeRecurringStreams(payload);
+    await adminGraphql(
+      `mutation Recurring($id: uuid!, $userId: uuid!, $streams: jsonb!, $at: timestamptz!) {
+        update_plaid_items(
+          where: {id: {_eq: $id}, user_id: {_eq: $userId}}
+          _set: {recurring_streams: $streams, updated_at: $at}
+        ) { affected_rows }
+      }`,
+      {
+        id: item.id,
+        userId,
+        streams: { fetchedAt: new Date().toISOString(), streams },
+        at: new Date().toISOString(),
+      }
+    );
+  } catch (error) {
+    // Recurring is optional. PRODUCT_NOT_READY and institutions without it fall back to the phone.
+    console.error(error);
+  }
+}
+
+async function syncItem(
+  userId: string,
+  item: Item,
+  startedAt: number,
+  options?: { forceRecurring?: boolean }
+): Promise<Counts> {
   if (item.cursor === PENDING_REMOVAL_CURSOR) {
     await removePlaidItem(item.access_token_ciphertext);
     await adminGraphql(
@@ -114,13 +180,22 @@ async function syncItem(userId: string, item: Item, startedAt: number): Promise<
       }`,
       { id: item.id, userId }
     );
-    return { added: 0, modified: 0, removed: 0, partial: false };
+    return { added: 0, modified: 0, removed: 0, partial: false, historicalComplete: true, updateStatus: null };
   }
 
   const accessToken = await decryptAccessToken(item.access_token_ciphertext);
+  await rememberWebhook(accessToken);
   let cursor = item.cursor;
   let hasMore = true;
-  const counts: Counts = { added: 0, modified: 0, removed: 0, partial: false };
+  const counts: Counts = {
+    added: 0,
+    modified: 0,
+    removed: 0,
+    partial: false,
+    historicalComplete: false,
+    updateStatus: null,
+  };
+  let updateStatus: string | null = null;
   const accountIdByProviderId = new Map<string, string>();
   const existing = await adminGraphql<{ bank_accounts: { id: string; provider_account_id: string }[] }>(
     `query Existing($userId: uuid!, $itemId: uuid!) {
@@ -140,6 +215,8 @@ async function syncItem(userId: string, item: Item, startedAt: number): Promise<
     });
     cursor = sync.next_cursor;
     hasMore = sync.has_more;
+    if (sync.transactions_update_status) updateStatus = sync.transactions_update_status;
+    counts.updateStatus = updateStatus;
 
     if (sync.accounts.length > 0) {
       const saved = await adminGraphql<{
@@ -228,17 +305,38 @@ async function syncItem(userId: string, item: Item, startedAt: number): Promise<
     }
 
     // Persist the cursor after each page so a timeout does not replay finished pages.
-    await saveCursor(item.id, userId, cursor, 'healthy');
+    await saveCursor(item.id, userId, cursor, 'healthy', updateStatus);
     counts.added += sync.added.length;
     counts.modified += sync.modified.length;
     counts.removed += sync.removed.length;
     if (shouldYield(startedAt, hasMore)) {
       counts.partial = true;
+      counts.historicalComplete = false;
       return counts;
     }
   }
 
+  counts.historicalComplete = historyReadyFromStatus(updateStatus);
+  // Bills and paychecks. Skip when this page already used the time budget, or when a recent fetch is stored.
+  if (Date.now() - startedAt < PAGE_TIME_BUDGET_MS - 1500) {
+    await rememberRecurring(userId, item, accessToken, options?.forceRecurring === true);
+  }
   return counts;
+}
+
+/** Webhook entry. Looks the Item up by Plaid's id and continues the cursor, so history can arrive while the app is closed. */
+export async function syncProviderItem(plaidItemId: string, options?: { forceRecurring?: boolean }) {
+  const data = await adminGraphql<{ plaid_items: Item[] }>(
+    `query ByPlaid($plaidItemId: String!) {
+      plaid_items(where: {plaid_item_id: {_eq: $plaidItemId}}, limit: 1) {
+        id user_id institution_name access_token_ciphertext cursor recurring_streams
+      }
+    }`,
+    { plaidItemId }
+  );
+  const item = data.plaid_items[0];
+  if (!item?.user_id) return null;
+  return syncItem(item.user_id, item, Date.now(), options);
 }
 
 export default async function plaidSyncTransactions(req: Request, res: Response) {
@@ -253,7 +351,7 @@ export default async function plaidSyncTransactions(req: Request, res: Response)
     const data = await adminGraphql<{ plaid_items: Item[] }>(
       `query Items($userId: uuid!${oneBank ? ', $institutionId: uuid!' : ''}) {
         plaid_items(where: {${oneBank ? 'id: {_eq: $institutionId}, ' : ''}user_id: {_eq: $userId}}) {
-          id institution_name access_token_ciphertext cursor
+          id user_id institution_name access_token_ciphertext cursor recurring_streams
         }
       }`,
       oneBank ? { userId: user.id, institutionId } : { userId: user.id }
@@ -262,7 +360,14 @@ export default async function plaidSyncTransactions(req: Request, res: Response)
       throw new HttpError(404, 'That bank connection was not found.');
     }
 
-    const total: Counts = { added: 0, modified: 0, removed: 0, partial: false };
+    const total: Counts = {
+      added: 0,
+      modified: 0,
+      removed: 0,
+      partial: false,
+      historicalComplete: true,
+      updateStatus: null,
+    };
     const failures: string[] = [];
     for (const item of data.plaid_items) {
       try {
@@ -270,11 +375,15 @@ export default async function plaidSyncTransactions(req: Request, res: Response)
         total.added += counts.added;
         total.modified += counts.modified;
         total.removed += counts.removed;
+        total.updateStatus = counts.updateStatus ?? total.updateStatus;
+        if (!counts.historicalComplete) total.historicalComplete = false;
         if (counts.partial) {
           total.partial = true;
+          total.historicalComplete = false;
           break;
         }
       } catch (error) {
+        total.historicalComplete = false;
         const relogin = error instanceof PlaidError && error.code !== null && RELOGIN_ERROR_CODES.has(error.code);
         const bank = item.institution_name ?? 'A bank';
         console.error(error);

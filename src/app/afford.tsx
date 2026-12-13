@@ -1,3 +1,4 @@
+import { useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
@@ -9,7 +10,6 @@ import {
   PillButton,
   Screen,
   SpeechBubble,
-  ToggleChip,
 } from '@/components/penny-ui';
 import { ExtraDollarPanel } from '@/components/extra-dollar-panel';
 import { SpreadItOptions } from '@/components/spread-it-options';
@@ -29,6 +29,13 @@ import {
   type SpreadMonths,
 } from '@/domain/lifetime-utility';
 import { formatMoney, safeToSpendToday } from '@/domain/mobile-finance';
+import {
+  mergeSetAsides,
+  monthlySetAsideTotal,
+  plannedSetAsides,
+  yearlyFromCharges,
+  yearlyFromStreams,
+} from '@/domain/set-aside';
 import { lifeStagePlan } from '@/domain/obligations';
 import { useTheme } from '@/hooks/use-theme';
 import { planFromLines, useFinance } from '@/services/finance-store';
@@ -44,17 +51,25 @@ const statusLabel: Record<AffordCheckStatus, string> = {
 
 export default function AffordScreen() {
   const theme = useTheme();
-  const { transactions, planLines, goals, lifeProfile, bankAccounts } = useFinance();
+  const params = useLocalSearchParams<{ mode?: string }>();
+  const mode = params.mode === 'extra' ? 'extra' : 'purchase';
+  const { transactions, planLines, goals, lifeProfile, bankAccounts, plannedExpenses, recurringStreams } = useFinance();
   const [amountText, setAmountText] = useState('');
   const [label, setLabel] = useState('');
   const [ranAmount, setRanAmount] = useState<number | null>(null);
   const [spreadMonths, setSpreadMonths] = useState<SpreadMonths | null>(null);
-  const [mode, setMode] = useState<'purchase' | 'extra'>('purchase');
 
-  const safe = useMemo(
-    () => safeToSpendToday(planFromLines(planLines), transactions),
-    [planLines, transactions]
-  );
+  const safe = useMemo(() => {
+    const now = new Date();
+    const monthly = monthlySetAsideTotal(
+      mergeSetAsides(
+        yearlyFromStreams(recurringStreams),
+        yearlyFromCharges(transactions, now),
+        plannedSetAsides(plannedExpenses, now)
+      )
+    );
+    return safeToSpendToday(planFromLines(planLines), transactions, now, monthly);
+  }, [planLines, plannedExpenses, recurringStreams, transactions]);
   const amount = Number(amountText.replace(/[^0-9.]/g, '')) || 0;
 
   const evaluation = useMemo(() => {
@@ -121,19 +136,15 @@ export default function AffordScreen() {
 
   return (
     <Screen
-      eyebrow="Forecast"
-      title="Can I afford this?"
-      subtitle="A purchase check, or where an extra dollar goes"
+      eyebrow="Today"
+      title={mode === 'extra' ? 'Extra dollar' : 'Check a purchase'}
+      subtitle={mode === 'extra' ? 'Where an extra dollar goes' : 'Yes, tight, or not this month'}
       mascot={<PennyBadge expression="thinking" />}>
       <ScrollView
         style={styles.panel}
         contentContainerStyle={styles.body}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled">
-        <View style={styles.modeRow}>
-          <ToggleChip label="A purchase" selected={mode === 'purchase'} onPress={() => setMode('purchase')} />
-          <ToggleChip label="Extra dollar" selected={mode === 'extra'} onPress={() => setMode('extra')} />
-        </View>
         {mode === 'extra' ? (
           <ExtraDollarPanel
             lines={planLines}
@@ -180,7 +191,7 @@ export default function AffordScreen() {
               ]}
             />
             <PillButton tone="primary" disabled={amount <= 0} onPress={runForecast}>
-              Run the forecast
+              Check
             </PillButton>
           </Card>
         </FadeInUp>
@@ -201,9 +212,11 @@ export default function AffordScreen() {
                 </View>
                 <PennyBadge expression={verdictMascot} animated={false} size={56} />
               </View>
-              <ThemedText type="small">{evaluation.reason}</ThemedText>
+              <ThemedText type="small">{affordVerdicts[verdict].penny}</ThemedText>
               <View style={styles.checks}>
-                {evaluation.checks.map((check) => (
+                {evaluation.checks
+                  .filter((check) => check.id === 'bills' || check.id === 'flexible')
+                  .map((check) => (
                   <View key={check.id} style={styles.checkRow}>
                     <ThemedText type="smallBold">
                       {check.label} · {statusLabel[check.status]}

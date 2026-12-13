@@ -1,4 +1,5 @@
 import '@/polyfills';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Fraunces_600SemiBold } from '@expo-google-fonts/fraunces/600SemiBold';
 import { Fraunces_700Bold } from '@expo-google-fonts/fraunces/700Bold';
 import { Fraunces_800ExtraBold } from '@expo-google-fonts/fraunces/800ExtraBold';
@@ -9,13 +10,15 @@ import { Nunito_700Bold } from '@expo-google-fonts/nunito/700Bold';
 import { Nunito_800ExtraBold } from '@expo-google-fonts/nunito/800ExtraBold';
 import { Nunito_900Black } from '@expo-google-fonts/nunito/900Black';
 import { useFonts } from 'expo-font';
-import { useEffect, useState } from 'react';
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 
 import AppTabs from '@/components/app-tabs';
 import { ConsentGate } from '@/components/consent-gate';
+import { SETUP_COMPLETE_KEY } from '@/constants/penny-voice';
 import { Colors } from '@/constants/theme';
+import { useConsent } from '@/hooks/use-consent';
 import { ThemePreferenceProvider, useThemePreference } from '@/hooks/theme-preference';
 import { FinanceProvider } from '@/services/finance-store';
 import { hydrateNhostSession } from '@/services/nhost-client';
@@ -47,13 +50,30 @@ function navigationTheme(scheme: 'light' | 'dark') {
 
 function ThemedNavigation() {
   const { scheme } = useThemePreference();
+  const { status } = useConsent();
+  const [setupComplete, setSetupComplete] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    AsyncStorage.getItem(SETUP_COMPLETE_KEY)
+      .then((value) => setSetupComplete(Boolean(value)))
+      .catch(() => setSetupComplete(false));
+  }, []);
+
+  // First run records consent on the sign-in screen. Someone who already finished
+  // setup still has to accept a new consent version before the app opens.
+  const reconsent = status === 'needed' && setupComplete === true;
+  const waiting = status === 'loading' || setupComplete === null;
 
   return (
     <ThemeProvider value={navigationTheme(scheme)}>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
-      <ConsentGate>
+      {waiting ? null : reconsent ? (
+        <ConsentGate>
+          <AppTabs />
+        </ConsentGate>
+      ) : (
         <AppTabs />
-      </ConsentGate>
+      )}
     </ThemeProvider>
   );
 }

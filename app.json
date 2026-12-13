@@ -42,7 +42,14 @@
           "imageWidth": 160
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "color": "#B8652F",
+          "defaultChannel": "penny-reminders"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

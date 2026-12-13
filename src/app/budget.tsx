@@ -60,6 +60,8 @@ import {
   formatMoney,
   formatMonth,
   monthKey,
+  monthlyIncome as incomeByMonth,
+  monthlySpend,
   todayLocal,
 } from '@/domain/mobile-finance';
 import { useTheme } from '@/hooks/use-theme';
@@ -133,7 +135,7 @@ function shortMonth(month: string) {
 export default function PlanScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const params = useLocalSearchParams<{ addName?: string; addAmount?: string }>();
+  const params = useLocalSearchParams<{ addName?: string; addAmount?: string; tool?: string }>();
   const {
     transactions,
     planLines: lines,
@@ -147,7 +149,8 @@ export default function PlanScreen() {
     lifeProfile,
     setLifeProfile,
   } = useFinance();
-  const [active, setActive] = useState('budget');
+  const [active, setActive] = useState(params.tool === 'goals' ? 'goals' : 'budget');
+  const [editing, setEditing] = useState(false);
   const [openSection, setOpenSection] = useState<string | null>(null);
   const [moveMode, setMoveMode] = useState(false);
   const [moveFrom, setMoveFrom] = useState<string | null>(null);
@@ -522,15 +525,23 @@ export default function PlanScreen() {
     };
   }, [projection.points, selectedGoal]);
 
+  const now = new Date();
+  const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const monthIn = incomeByMonth(transactions)[thisMonth] || lifeProfile.monthlyTakeHome || monthlyIncome || 0;
+  const monthOut = monthlySpend(transactions).find((row) => row.month === thisMonth)?.total ?? 0;
+  const showGoals = params.tool === 'goals';
+  const showRetirement = params.tool === 'retirement';
+  const showStyles = params.tool === 'styles';
+
   return (
     <Screen
-      eyebrow="Plan"
-      title="Plan"
-      subtitle="Your monthly plan and your savings goals"
+      eyebrow="This month"
+      title="Month"
+      subtitle="Money in, money out, and the plan"
       mascot={<PennyBadge expression={overCommitted ? 'concerned' : 'happy'} />}
-      segments={SEGMENTS}
-      active={active}
-      onSelect={setActive}>
+      segments={showGoals ? SEGMENTS : undefined}
+      active={showGoals ? active : undefined}
+      onSelect={showGoals ? setActive : undefined}>
       {active === 'budget' ? (
         <ScrollView
           style={styles.panel}
@@ -564,17 +575,34 @@ export default function PlanScreen() {
             </Card>
           ) : null}
 
+          <Card>
+            <ThemedText type="smallBold">This month</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              In {formatMoney(monthIn)} · Out {formatMoney(monthOut)} · Left {formatMoney(monthIn - monthOut)}
+            </ThemedText>
+          </Card>
+
           <View style={styles.topRow}>
-            <ThemedText type="smallBold">Planning amounts</ThemedText>
-            <PillButton
-              tone={moveMode ? 'primary' : 'quiet'}
-              onPress={() => {
-                setMoveMode((value) => !value);
-                setMoveFrom(null);
-                setMoveTo(null);
-              }}>
-              {moveMode ? 'Done moving' : 'Move money'}
+            <ThemedText type="smallBold">Plan vs spending</ThemedText>
+            <PillButton tone={editing ? 'primary' : 'quiet'} onPress={() => setEditing((value) => !value)}>
+              {editing ? 'Done' : 'Edit'}
             </PillButton>
+            {editing ? (
+              <>
+                <PillButton
+                  tone={moveMode ? 'primary' : 'quiet'}
+                  onPress={() => {
+                    setMoveMode((value) => !value);
+                    setMoveFrom(null);
+                    setMoveTo(null);
+                  }}>
+                  {moveMode ? 'Done moving' : 'Move money'}
+                </PillButton>
+                <PillButton onPress={() => router.push({ pathname: '/transactions', params: { add: '1' } })}>
+                  Add by hand
+                </PillButton>
+              </>
+            ) : null}
           </View>
 
           <ThemedText type="small" themeColor="textSecondary">
@@ -584,12 +612,17 @@ export default function PlanScreen() {
               : ''}
           </ThemedText>
 
-          <LifetimeSummary summary={lifetime} showRunway={false} />
-          <FlightPathCard
-            profile={lifeProfile}
-            onChange={(patch) => setLifeProfile((current) => ({ ...current, ...patch }))}
-          />
+          {showRetirement ? (
+            <>
+              <LifetimeSummary summary={lifetime} showRunway={false} />
+              <FlightPathCard
+                profile={lifeProfile}
+                onChange={(patch) => setLifeProfile((current) => ({ ...current, ...patch }))}
+              />
+            </>
+          ) : null}
 
+          {showStyles ? (
           <Card style={styles.styleCard}>
             <ThemedText type="smallBold">Budget style</ThemedText>
             <View style={styles.chips}>
@@ -625,7 +658,9 @@ export default function PlanScreen() {
               </ThemedText>
             ) : null}
           </Card>
+          ) : null}
 
+          {showStyles ? (
           <Card style={styles.styleCard}>
             <Pressable
               onPress={() => setStyleGuideOpen((value) => !value)}
@@ -646,6 +681,7 @@ export default function PlanScreen() {
                 ))
               : null}
           </Card>
+          ) : null}
 
           {moveMode ? (
             <Card style={[styles.moveCard, { borderColor: theme.primary }]}>
@@ -708,6 +744,7 @@ export default function PlanScreen() {
               <FadeInUp key={section.title} delay={Math.min(sectionIndex * 45, 270)}>
               <Pressable
                 onPress={() => {
+                  if (!editing && !moveMode) return;
                   if (moveMode) {
                     if (!moveFrom) setMoveFrom(section.title);
                     else if (!moveTo && section.title !== moveFrom) setMoveTo(section.title);

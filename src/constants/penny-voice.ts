@@ -15,20 +15,20 @@ export const WIZARD_STATE_KEY = 'penny:wizardState';
 /** Verdicts for the "Can I afford this?" forecast. */
 export const affordVerdicts = {
   clear: {
-    title: 'Clear for takeoff',
-    penny: 'This fits the flexible budget, and bills, goals, and runway still have room.',
+    title: 'Yes',
+    penny: 'This fits what is left this month.',
   },
   caution: {
-    title: 'Proceed with caution',
-    penny: 'It can fit, but the rest of the month gets tighter. Your call, captain.',
+    title: 'Tight',
+    penny: 'It can fit, but the rest of the month gets tighter.',
   },
   grounded: {
-    title: 'Grounded',
-    penny: 'This month can’t hold it without crowding bills, goals, or runway. Waiting keeps the plan intact.',
+    title: 'Not this month',
+    penny: 'This month cannot hold it without crowding bills.',
   },
   spread: {
     title: 'Spread it',
-    penny: 'One month is tight. A slice of free-to-live surplus can carry this while the retirement floor and runway stay on track.',
+    penny: 'One month is tight. A monthly slice of the set-aside can carry this.',
   },
 } as const;
 
@@ -54,8 +54,7 @@ export const lifetimeCopy = {
   runwayNoBills: 'Add fixed bills to measure runway.',
   runwayMeterNote: 'A full meter is 6 months of fixed bills.',
   dueDateUnknown: 'Due date unknown',
-  spreadPrompt:
-    'One month is tight. Spread it across free-to-live surplus only if the retirement floor and runway stay on track.',
+  spreadPrompt: 'One month is tight. You can spread a one-time cost across several months.',
   goalPaceNote:
     'Savings pace is split across active goals by each monthly plan, so the same dollars aren’t counted twice.',
   careerCurveNote:
@@ -124,10 +123,10 @@ export const obligationCopy = {
 
 /** Empty and error states — Penny owns all of them. */
 export const emptyStates = {
-  syncFailed: 'Lost radio contact with your bank. Trying again.',
-  noTransactions: 'Nothing on the radar yet. New transactions show up here to review.',
-  allReviewed: 'All clear. Every transaction is sorted.',
-  noSubscriptions: "No recurring charges spotted yet. I'll keep looking.",
+  syncFailed: "Couldn't reach your bank just now. Trying again.",
+  noTransactions: 'No charges to review yet. New ones show up here.',
+  allReviewed: 'All clear. Every charge is sorted.',
+  noSubscriptions: 'No recurring charges spotted yet. Penny will keep looking.',
 } as const;
 
 /**
@@ -135,12 +134,12 @@ export const emptyStates = {
  * and kind. Never a shame notification, ever.
  */
 export const notificationTemplates = {
-  morningBriefing: (safeToday: string) => `Safe to spend today: ${safeToday}. Skies are clear. ✈️`,
+  morningBriefing: (safeToday: string) => `Safe to spend today: ${safeToday}.`,
   billHeadsUp: (name: string, amount: string) => `${name} (${amount}) is due tomorrow.`,
   turbulence: (category: string) =>
-    `${category} is running ahead of plan this month. A quiet week would even it out.`,
-  weeklyReport: (net: string) => `Weekly recap: ${net} net this week. Full report in the Logbook.`,
-  goalMilestone: (goal: string, pct: number) => `${goal} just passed ${pct}%. Nice work!`,
+    `${category} is ahead of the usual month. A quieter week evens it out.`,
+  weeklyReport: (net: string) => `This month: ${net} left. Open Month for the full picture.`,
+  goalMilestone: (goal: string, pct: number) => `${goal} just passed ${pct}%.`,
 } as const;
 
 /** The wizard's script — each setup step is a spell. */

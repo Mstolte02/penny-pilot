@@ -1,4 +1,5 @@
-import { useRouter } from 'expo-router';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -42,6 +43,17 @@ import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
 import { emptyStates } from '@/constants/penny-voice';
 import type { Transaction } from '@/domain/finance';
+import { PlannedExpenseModal } from '@/components/plan-editors';
+import type { PlannedExpenseDraft } from '@/components/plan-editors';
+import { formatBillDue, listUpcomingBills } from '@/domain/lifetime-utility';
+import {
+  SET_ASIDE_OFF_KEY,
+  mergeSetAsides,
+  monthlySetAsideTotal,
+  plannedSetAsides,
+  yearlyFromCharges,
+  yearlyFromStreams,
+} from '@/domain/set-aside';
 import { formatMoney, monthKey, todayLocal, uniqueMonths } from '@/domain/mobile-finance';
 import { useTheme } from '@/hooks/use-theme';
 import { env } from '@/config/env';
@@ -57,9 +69,49 @@ import {
 import { importFailureNeedsRebuild, pickImportPreview } from '@/services/import-file';
 
 const SEGMENTS = [
-  { label: 'Transactions', value: 'feed' },
-  { label: 'Subscriptions', value: 'subscriptions' },
+  { label: 'Bills', value: 'subscriptions' },
+  { label: 'Charges', value: 'feed' },
 ];
+
+const BILL_REMINDERS_KEY = 'penny:billReminders';
+
+function UpcomingBills({
+  lines,
+  transactions,
+  reminders,
+  onToggle,
+}: {
+  lines: PlanLine[];
+  transactions: StoredTransaction[];
+  reminders: Record<string, boolean>;
+  onToggle: (name: string) => void;
+}) {
+  const now = new Date();
+  const day = now.getDate();
+  const bills = listUpcomingBills(day, lines, transactions);
+  const monthLabel = now.toLocaleDateString('en-US', { month: 'short' });
+  if (bills.length === 0) return null;
+  return (
+    <Card>
+      <ThemedText type="smallBold">Due dates</ThemedText>
+      {bills.map((bill) => (
+        <View key={`${bill.name}-${bill.dueDay ?? 'x'}`} style={styles.subscriptionTop}>
+          <View style={styles.subscriptionCopy}>
+            <ThemedText type="smallBold">{bill.name}</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {formatMoney(bill.amount)} · {formatBillDue(bill, monthLabel)}
+            </ThemedText>
+          </View>
+          <ToggleChip
+            label={reminders[bill.name] ? 'Day before: on' : 'Tell me the day before'}
+            selected={!!reminders[bill.name]}
+            onPress={() => onToggle(bill.name)}
+          />
+        </View>
+      ))}
+    </Card>
+  );
+}
 
 function dayLabel(date: string) {
   return new Date(`${date}T12:00:00`).toLocaleDateString('en-US', {
@@ -254,6 +306,7 @@ function buildCategoryOptions(planLines: PlanLine[], transactions: StoredTransac
 export default function TransactionsScreen() {
   const theme = useTheme();
   const router = useRouter();
+  const params = useLocalSearchParams<{ review?: string; add?: string }>();
   const {
     transactions: storeTransactions,
     planLines,
@@ -268,8 +321,14 @@ export default function TransactionsScreen() {
     markReviewResolved,
     guessCategory,
     refreshBank,
+    recurringStreams,
+    plannedExpenses,
+    setPlannedExpenses,
   } = useFinance();
-  const [active, setActive] = useState('feed');
+  const [active, setActive] = useState('subscriptions');
+  const [billReminders, setBillReminders] = useState<Record<string, boolean>>({});
+  const [setAsideOff, setSetAsideOff] = useState<string[]>([]);
+  const [expenseDraft, setExpenseDraft] = useState<PlannedExpenseDraft | null>(null);
   const [reviewItems, setReviewItems] = useState<Transaction[]>([]);
   const [categories, setCategories] = useState<CategoryWithSubcategories[]>([]);
   const [suggestions, setSuggestions] = useState<Record<string, CategorizationSuggestion>>({});
@@ -287,6 +346,16 @@ export default function TransactionsScreen() {
   const [showHistoricalSubscriptions, setShowHistoricalSubscriptions] = useState(false);
   const [showFormatHelp, setShowFormatHelp] = useState(false);
   const [showRecent, setShowRecent] = useState(false);
+
+  const setAsides = useMemo(
+    () =>
+      mergeSetAsides(
+        yearlyFromStreams(recurringStreams),
+        yearlyFromCharges(storeTransactions),
+        plannedSetAsides(plannedExpenses)
+      ),
+    [plannedExpenses, recurringStreams, storeTransactions]
+  );
 
   const subscriptions = useMemo(
     () => detectSubscriptions(storeTransactions, planLines),
@@ -375,9 +444,55 @@ export default function TransactionsScreen() {
   }, []);
 
   useEffect(() => {
+    AsyncStorage.getItem(BILL_REMINDERS_KEY)
+      .then((value) => {
+        if (value) setBillReminders(JSON.parse(value) as Record<string, boolean>);
+      })
+      .catch(() => {});
+    AsyncStorage.getItem(SET_ASIDE_OFF_KEY)
+      .then((value) => {
+        if (!value) return;
+        const parsed = JSON.parse(value) as unknown;
+        if (Array.isArray(parsed)) setSetAsideOff(parsed.filter((id) => typeof id === 'string'));
+      })
+      .catch(() => {});
+  }, []);
+
+  const toggleBillReminder = (name: string) => {
+    setBillReminders((current) => {
+      const next = { ...current, [name]: !current[name] };
+      AsyncStorage.setItem(BILL_REMINDERS_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  };
+
+  useEffect(() => {
     const timeout = setTimeout(() => void loadFeed(), 0);
     return () => clearTimeout(timeout);
   }, [loadFeed]);
+
+  useEffect(() => {
+    if (params.review !== '1' && params.add !== '1') return;
+    const timeout = setTimeout(() => {
+      if (params.review === '1') {
+        setActive('feed');
+        setLocalReviewOpen(true);
+      }
+      if (params.add === '1') {
+        setActive('feed');
+        setEditor({
+          mode: 'manual',
+          title: 'Add manual transaction',
+          date: todayLocal(),
+          merchantName: '',
+          category: 'Uncategorized',
+          amount: '',
+          kind: 'expense',
+        });
+      }
+    }, 0);
+    return () => clearTimeout(timeout);
+  }, [params.add, params.review]);
 
   const openManualEditor = (transaction?: StoredTransaction) => {
     setEditor({
@@ -579,8 +694,8 @@ export default function TransactionsScreen() {
   return (
     <Screen
       eyebrow="Activity"
-      title="Transactions"
-      subtitle="Synced activity and recurring charges"
+      title="Bills"
+      subtitle="Recurring charges, due dates, and subscriptions"
       mascot={<PennyBadge expression={radarCount === 0 ? 'celebrating' : 'thinking'} />}
       segments={SEGMENTS}
       active={active}
@@ -784,9 +899,48 @@ export default function TransactionsScreen() {
           style={styles.panel}
           contentContainerStyle={styles.body}
           showsVerticalScrollIndicator={false}>
+          <Card>
+            <ThemedText type="smallBold">
+              Set aside · {formatMoney(monthlySetAsideTotal(setAsides, new Set(setAsideOff)))} a month
+            </ThemedText>
+            {setAsides.length === 0 ? (
+              <ThemedText type="small" themeColor="textSecondary">
+                No yearly or planned costs yet.
+              </ThemedText>
+            ) : (
+              setAsides.map((item) => {
+                const on = !setAsideOff.includes(item.id);
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => {
+                      const next = on ? [...setAsideOff, item.id] : setAsideOff.filter((id) => id !== item.id);
+                      setSetAsideOff(next);
+                      AsyncStorage.setItem(SET_ASIDE_OFF_KEY, JSON.stringify(next)).catch(() => {});
+                    }}>
+                    <ThemedText type="small">
+                      {item.name} · {formatMoney(item.monthlyAmount)}/mo · {on ? 'On' : 'Off'}
+                    </ThemedText>
+                  </Pressable>
+                );
+              })
+            )}
+            <PillButton
+              onPress={() =>
+                setExpenseDraft({ name: '', amount: '', date: todayLocal().slice(0, 8) + '01' })
+              }>
+              Add one Penny missed
+            </PillButton>
+          </Card>
+          <UpcomingBills
+            lines={planLines}
+            transactions={storeTransactions}
+            reminders={billReminders}
+            onToggle={toggleBillReminder}
+          />
           <Card style={[styles.burnCard, { borderColor: theme.primary }]}>
             <ThemedText type="small" themeColor="textSecondary">
-              Active subscriptions · monthly total
+              Subscriptions · per month and per year
             </ThemedText>
             <ThemedText type="hero" style={[styles.burnValue, { color: theme.primary }]}>
               {formatMoney(monthlyBurn)}
@@ -832,7 +986,7 @@ export default function TransactionsScreen() {
                     </ThemedText>
                   </View>
                   <ThemedText type="money" style={{ fontSize: 17 }}>
-                    {formatMoney(subscription.monthly)}/mo
+                    {formatMoney(subscription.monthly)}/mo · {formatMoney(subscription.monthly * 12)}/yr
                   </ThemedText>
                 </View>
                 {subscription.active ? (
@@ -1002,6 +1156,24 @@ export default function TransactionsScreen() {
           </View>
         </View>
       </Modal>
+      <PlannedExpenseModal
+        draft={expenseDraft}
+        onChange={setExpenseDraft}
+        onClose={() => setExpenseDraft(null)}
+        onSave={() => {
+          if (!expenseDraft) return;
+          const amount = Number(expenseDraft.amount.replace(/[^0-9.]/g, '')) || 0;
+          if (!expenseDraft.name.trim() || amount <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(expenseDraft.date)) return;
+          const next = {
+            id: `planned-${Date.now()}`,
+            name: expenseDraft.name.trim(),
+            date: expenseDraft.date,
+            amount,
+          };
+          setPlannedExpenses((current) => [...current, next]);
+          setExpenseDraft(null);
+        }}
+      />
     </Screen>
   );
 }

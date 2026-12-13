@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { FlightPathCard } from '@/components/flight-path-card';
+import { BankSyncCard } from '@/components/bank-sync-card';
 import { Medal } from '@/components/flight-deck';
 import { Card, PennyBadge, PillButton, SpeechBubble, ToggleChip } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
@@ -29,7 +29,10 @@ import type { UserProfile } from '@/domain/finance';
 import { useConsent } from '@/hooks/use-consent';
 import { useThemePreference, type ThemePreference } from '@/hooks/theme-preference';
 import { authService } from '@/services';
-import { useFinance } from '@/services/finance-store';
+import { listUpcomingBills } from '@/domain/lifetime-utility';
+import { formatMoney, safeToSpendToday } from '@/domain/mobile-finance';
+import { planFromLines, useFinance } from '@/services/finance-store';
+import { scheduleCurrentReminders } from '@/services/local-reminders';
 import { userFacingError } from '@/services/user-facing-error';
 
 const APPEARANCE_OPTIONS: { label: string; value: ThemePreference }[] = [
@@ -48,23 +51,23 @@ type NotificationKey =
 const NOTIFICATION_OPTIONS: { key: NotificationKey; label: string; description: string }[] = [
   {
     key: 'morningBriefing',
-    label: 'Morning briefing',
-    description: '8am: one line with your safe-to-spend for the day.',
+    label: 'Daily number',
+    description: '8am: safe to spend today, in one line.',
   },
   {
     key: 'billHeadsUp',
-    label: 'Bill heads-up',
-    description: 'A nudge the day before each bill hits.',
+    label: 'Bill reminders',
+    description: 'The day before a bill, when that bill’s reminder is on.',
   },
   {
     key: 'turbulence',
-    label: 'Pace alerts',
-    description: 'When a category runs ahead of plan mid-month.',
+    label: 'Pace note',
+    description: 'Off unless you want a note that a category is ahead of usual. Stays gentle.',
   },
   {
     key: 'weeklyReport',
-    label: 'Weekly recap',
-    description: 'Sunday summary of the week, linked to the Logbook.',
+    label: 'Month note',
+    description: 'Once a month, a short note that opens Month.',
   },
   {
     key: 'goalMilestones',
@@ -77,14 +80,14 @@ const NOTIFICATION_DEFAULTS: Record<NotificationKey, boolean> = {
   morningBriefing: true,
   billHeadsUp: true,
   turbulence: false,
-  weeklyReport: true,
-  goalMilestones: true,
+  weeklyReport: false,
+  goalMilestones: false,
 };
 
 export default function AccountScreen() {
   const router = useRouter();
   const { preference, setPreference } = useThemePreference();
-  const { resetToSeeds, signOutAndClear, clearLocal, lifeProfile, setLifeProfile } = useFinance();
+  const { resetToSeeds, signOutAndClear, clearLocal, transactions, planLines } = useFinance();
   const { syncToServer: syncConsentToServer } = useConsent();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [status, setStatus] = useState<string>('Checking session...');
@@ -108,6 +111,19 @@ export default function AccountScreen() {
     setNotificationPrefs((current) => {
       const next = { ...current, [key]: !current[key] };
       AsyncStorage.setItem(NOTIFICATION_PREFS_KEY, JSON.stringify(next)).catch(() => {});
+      const safe = safeToSpendToday(planFromLines(planLines), transactions);
+      const bills = listUpcomingBills(new Date().getDate(), planLines, transactions).map((bill) => ({
+        name: bill.name,
+        amount: bill.amount,
+        dueDay: bill.dueDay,
+      }));
+      void scheduleCurrentReminders({
+        safeLabel: formatMoney(Math.max(0, safe.perDay)),
+        monthLeftLabel: formatMoney(safe.remaining),
+        bills,
+        paceCategory: null,
+        goalNote: null,
+      });
       return next;
     });
   };
@@ -245,21 +261,19 @@ export default function AccountScreen() {
           <View style={styles.header}>
             <View style={styles.headerCopy}>
               <ThemedText type="smallBold" themeColor="primary">
-                Penny&apos;s corner
+                Settings
               </ThemedText>
               <ThemedText type="subtitle" style={styles.title}>
-                Settings & account
+                Account
               </ThemedText>
               <ThemedText themeColor="textSecondary">
-                The ground crew stuff: account, notifications, and setup.
+                Appearance, connected banks, reminders, and deleting your data.
               </ThemedText>
             </View>
             <PennyBadge expression="happy" />
           </View>
 
-          <SpeechBubble expression="default">
-            What do you need, captain?
-          </SpeechBubble>
+          <SpeechBubble expression="default">What do you need?</SpeechBubble>
 
           <Card>
             <ThemedText type="smallBold">Appearance</ThemedText>
@@ -278,10 +292,10 @@ export default function AccountScreen() {
             </View>
           </Card>
 
-          <FlightPathCard
-            profile={lifeProfile}
-            onChange={(patch) => setLifeProfile((current) => ({ ...current, ...patch }))}
-          />
+          <Card>
+            <ThemedText type="smallBold">Connected banks</ThemedText>
+            <BankSyncCard />
+          </Card>
 
           <Card>
             <ThemedText type="smallBold">{user ? 'Signed in' : 'Not signed in'}</ThemedText>
@@ -321,31 +335,17 @@ export default function AccountScreen() {
               </View>
             ))}
             <ThemedText type="small" themeColor="textSecondary">
-              Your choices are saved. Alerts start when push support arrives. Example
-              briefing: “{notificationTemplates.morningBriefing('$34')}”
+              These switches turn the reminders on and off. Example: “{notificationTemplates.morningBriefing('$34')}”
             </ThemedText>
-          </Card>
-
-          <Card>
-            <ThemedText type="smallBold">The Hangar</ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              Flight school for your money. Rank, wings, and streaks come from real habits,
-              not taps.
-            </ThemedText>
-            <View style={styles.actions}>
-              <PillButton tone="primary" onPress={() => router.push('/hangar')}>
-                Enter the Hangar
-              </PillButton>
-            </View>
           </Card>
 
           <Card>
             <ThemedText type="smallBold">Run setup again</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
-              Adding an account or starting over? Wizard Penny comes back for a bit. (“You rang?”)
+              Sign in, connect a bank, and confirm the budget again.
             </ThemedText>
             <View style={styles.actions}>
-              <PillButton onPress={() => router.push('/setup')}>Summon the wizard</PillButton>
+              <PillButton onPress={() => router.push('/setup')}>Open setup</PillButton>
             </View>
           </Card>
 

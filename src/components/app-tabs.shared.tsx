@@ -1,4 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { useEffect } from 'react';
 import {
   Tabs,
   TabList,
@@ -8,44 +10,48 @@ import {
   TabListProps,
 } from 'expo-router/ui';
 import type { ComponentProps } from 'react';
-import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ThemedText } from './themed-text';
 
 import { MaxContentWidth, Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { listenForReminderOpens } from '@/services/local-reminders';
 
 type IoniconName = ComponentProps<typeof Ionicons>['name'];
 
 /**
- * Bottom tab bar: five equal destinations. Icons pair an outline (resting) with a
- * filled variant (active) so the current tab reads at a glance. Settings live
- * behind the gear in each screen's header, not in the bar.
+ * Bottom tab bar: Today, Month, and Bills. Icons pair an outline (resting) with a
+ * filled variant (active). Settings live behind the gear, not in the bar.
+ * Purchase check, the old report, and the Hangar stay reachable without a tab.
  */
 export default function AppTabs() {
+  const router = useRouter();
+  useEffect(() => listenForReminderOpens((path) => router.push(path)), [router]);
+
   return (
     <Tabs>
       <TabSlot style={{ height: '100%' }} />
       <TabList asChild>
         <TabBar>
           <TabTrigger name="index" href="/" asChild>
-            <TabButton icon="home" label="Overview" />
-          </TabTrigger>
-          <TabTrigger name="transactions" href="/transactions" asChild>
-            <TabButton icon="receipt" label="Transactions" />
-          </TabTrigger>
-          <TabTrigger name="afford" href="/afford" asChild>
-            <TabButton icon="calculator" label="Afford" />
+            <TabButton icon="today" label="Today" />
           </TabTrigger>
           <TabTrigger name="budget" href="/budget" asChild>
-            <TabButton icon="wallet" label="Plan" />
+            <TabButton icon="calendar" label="Month" />
           </TabTrigger>
-          <TabTrigger name="logbook" href="/logbook" asChild>
-            <TabButton icon="book" label="Logbook" />
+          <TabTrigger name="transactions" href="/transactions" asChild>
+            <TabButton icon="receipt" label="Bills" />
           </TabTrigger>
 
           {/* Reachable routes without a tab of their own. */}
+          <TabTrigger name="afford" href="/afford" asChild>
+            <View style={styles.hiddenTab} />
+          </TabTrigger>
+          <TabTrigger name="logbook" href="/logbook" asChild>
+            <View style={styles.hiddenTab} />
+          </TabTrigger>
           <TabTrigger name="hangar" href="/hangar" asChild>
             <View style={styles.hiddenTab} />
           </TabTrigger>
@@ -74,11 +80,7 @@ function TabButton({
   ...props
 }: TabTriggerSlotProps & { icon: string; label: string }) {
   const theme = useTheme();
-  // Five tabs share one row. Size every label so the longest one ("Transactions", 12
-  // letters) fits its tab on one line; Nunito ExtraBold runs about 0.54em per letter.
-  const screenWidth = Math.min(useWindowDimensions().width, MaxContentWidth);
-  const tabWidth = (screenWidth - Spacing.two * 2 - Spacing.one * 4) / 5 - 2;
-  const labelSize = Math.min(11, Math.floor((tabWidth / (12 * 0.54)) * 2) / 2);
+  const labelSize = 12;
   const iconName = (isFocused ? icon : `${icon}-outline`) as IoniconName;
 
   return (

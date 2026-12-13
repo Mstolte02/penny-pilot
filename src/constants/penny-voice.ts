@@ -145,8 +145,9 @@ export const notificationTemplates = {
 
 /** The wizard's script — each setup step is a spell. */
 export const wizardScript = {
+  signIn: 'Sign in first. The hat can wait.',
   welcome: "Every app has a setup wizard. I'm just the only one who dresses for it.",
-  summon: 'First spell: summoning your transactions.',
+  summon: 'Summoning your transactions.',
   sort: 'Now a little sorting magic.',
   reveal: 'Revealing hidden enchantments…',
   flightPlan: 'Last one: charting your flight plan.',

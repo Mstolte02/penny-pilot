@@ -4,26 +4,34 @@ import { Alert } from 'react-native';
 import { createPlaidLinkSession, type LinkExit, type LinkSuccess } from 'react-native-plaid-link-sdk';
 
 import { PillButton } from '@/components/penny-ui';
-import { plaidConsentCopy } from '@/constants/consent';
+import { bankConnectIntent } from '@/domain/setup-wizard';
 import { useConsent } from '@/hooks/use-consent';
 import { authService, bankSyncService } from '@/services';
 import { useFinance } from '@/services/finance-store';
+import { userFacingError, userFacingMessage } from '@/services/user-facing-error';
 
 /** Delays before each first-sync attempt: right away, then over about a minute. */
 const FIRST_SYNC_WAITS_MS = [0, 4000, 8000, 12000, 16000, 20000];
 
 type BankLinkButtonProps = {
+  label?: string;
   onStatusChange?: (message: string) => void;
   /** Called after a bank is connected (or found to be connected already). */
   onConnected?: () => void;
+  /** Called once, when a signed-in tap is about to open Plaid. */
+  onStart?: () => void;
 };
 
 /**
- * Opens Plaid Link. Every outcome is shown in a native alert as well as the status
- * line, so a tap never "does nothing": not signed in, the data-sharing notice, a
- * server or Plaid error, a cancel, and success all speak up.
+ * Opens Plaid Link on the first tap. Success, cancel, and error still use a native
+ * alert. A signed-out tap never asks the server for a link token.
  */
-export function BankLinkButton({ onStatusChange, onConnected }: BankLinkButtonProps) {
+export function BankLinkButton({
+  label = 'Connect bank',
+  onStatusChange,
+  onConnected,
+  onStart,
+}: BankLinkButtonProps) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const { grant } = useConsent();
@@ -34,9 +42,10 @@ export function BankLinkButton({ onStatusChange, onConnected }: BankLinkButtonPr
   };
 
   const fail = (message: string) => {
+    const friendly = userFacingMessage(message, "Couldn't connect your bank.");
     setBusy(false);
-    updateStatus(message);
-    Alert.alert("Couldn't connect your bank", message);
+    updateStatus(friendly);
+    Alert.alert("Couldn't connect your bank", friendly);
   };
 
   const handleSuccess = async (success: LinkSuccess) => {
@@ -73,7 +82,7 @@ export function BankLinkButton({ onStatusChange, onConnected }: BankLinkButtonPr
       Alert.alert('Bank connected', message);
       onConnected?.();
     } catch (error) {
-      fail(error instanceof Error ? error.message : "Bank sync didn't finish.");
+      fail(userFacingError(error, "Bank sync didn't finish."));
     } finally {
       setBusy(false);
     }
@@ -104,22 +113,25 @@ export function BankLinkButton({ onStatusChange, onConnected }: BankLinkButtonPr
       });
       await session.open(true);
     } catch (error) {
-      fail(error instanceof Error ? error.message : "Couldn't open Plaid Link.");
+      fail(userFacingError(error, "Couldn't open Plaid Link."));
     }
   };
 
   const onPress = async () => {
     if (busy) return;
-    // The server only makes a Plaid link for a signed-in account, so check first and
-    // send the user to sign in instead of failing quietly.
+    setBusy(true);
+    // The server only makes a Plaid link for a signed-in account. A miss here must
+    // not call create-link-token (that fetch is what surfaces a raw network error).
     let signedIn = false;
     try {
       signedIn = Boolean(await authService.getCurrentUser());
-    } catch {
-      signedIn = false;
+    } catch (error) {
+      fail(userFacingError(error, "Couldn't check your account."));
+      return;
     }
-    if (!signedIn) {
-      updateStatus('Sign in first, then connect your bank.');
+    if (bankConnectIntent(signedIn) === 'require-sign-in') {
+      setBusy(false);
+      updateStatus('Sign in before connecting a bank.');
       Alert.alert(
         'Sign in first',
         'Your bank connects to your Penny Pilot account. Sign in with Apple or Google, then come back and connect.',
@@ -130,16 +142,13 @@ export function BankLinkButton({ onStatusChange, onConnected }: BankLinkButtonPr
       );
       return;
     }
-    // The data-sharing notice, as a native prompt the user cannot miss.
-    Alert.alert('Connect with Plaid', plaidConsentCopy.body, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: plaidConsentCopy.agreeLabel, onPress: () => void startLink() },
-    ]);
+    onStart?.();
+    await startLink();
   };
 
   return (
     <PillButton tone="primary" disabled={busy} onPress={() => void onPress()}>
-      {busy ? 'Connecting...' : 'Connect bank'}
+      {busy ? 'Connecting...' : label}
     </PillButton>
   );
 }
@@ -187,7 +196,7 @@ export function ReconnectBankButton({
               finish(`${institutionName} is reconnected and up to date.`, 'Bank reconnected');
               onDone?.();
             } catch (error) {
-              finish(error instanceof Error ? error.message : "Sync didn't finish.", "Couldn't sync");
+              finish(userFacingError(error, "Sync didn't finish."), "Couldn't sync");
             }
           })();
         },
@@ -202,7 +211,7 @@ export function ReconnectBankButton({
       });
       await session.open(true);
     } catch (error) {
-      finish(error instanceof Error ? error.message : "Couldn't open Plaid Link.", "Couldn't reconnect");
+      finish(userFacingError(error, "Couldn't open Plaid Link."), "Couldn't reconnect");
     }
   };
 

@@ -20,14 +20,27 @@ import { BankLinkButton } from '@/components/bank-link-button';
 import { FlightPathCard } from '@/components/flight-path-card';
 import { Card, PennyBadge, PillButton, StepDots, ToggleChip } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
+import { plaidConsentCopy } from '@/constants/consent';
 import { BottomTabInset, MaxContentWidth, Radius, Spacing, WizardColors } from '@/constants/theme';
 import { BUDGET_STYLE_KEY, SETUP_COMPLETE_KEY, WIZARD_STATE_KEY, wizardScript } from '@/constants/penny-voice';
-import type { BudgetStyle, GoalKind, SetupPreferences } from '@/domain/finance';
+import type { BudgetStyle, GoalKind, SetupPreferences, UserProfile } from '@/domain/finance';
 import { forecastMonths, formatMoney, monthKey, todayLocal } from '@/domain/mobile-finance';
+import {
+  BANK_CONNECT_STEP,
+  SIGN_IN_STEP,
+  TRANSFORM_STEP,
+  WIZARD_FLOW_VERSION,
+  WIZARD_STEPS,
+  canAdvanceWizard,
+  resolveWizardStep,
+  wizardStepIndex,
+} from '@/domain/setup-wizard';
+import { useConsent } from '@/hooks/use-consent';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { authService, financeDataService } from '@/services';
 import { useFinance, type GoalPlan, type PlanLine } from '@/services/finance-store';
 import { importFailureNeedsRebuild, pickImportPreview } from '@/services/import-file';
+import { userFacingError } from '@/services/user-facing-error';
 
 type IoniconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -114,9 +127,9 @@ const goalTemplates: { label: string; value: GoalKind; defaults: Partial<GoalPla
   { label: 'Custom', value: 'custom', defaults: { name: '', mode: 'track' } },
 ];
 
-// Every wizard step is a spell; the last one is the costume change.
-const spells = ['Welcome', 'Summon', 'Sort', 'Flight plan', 'Takeoff'];
-const TRANSFORM_STEP = spells.length - 1;
+const STEP_WELCOME = wizardStepIndex('welcome');
+const STEP_SORT = wizardStepIndex('sort');
+const STEP_FLIGHT = wizardStepIndex('flight-plan');
 
 const STAR_COUNT = 42;
 
@@ -161,14 +174,13 @@ function monthInputAfter(startMonth: string, count: number) {
 }
 
 function getSetupErrorMessage(error: unknown) {
-  if (error instanceof Error) return error.message;
-  if (error && typeof error === 'object' && 'message' in error) return String(error.message);
-  return "Couldn't save your preferences yet. The app still works on this device.";
+  return userFacingError(error, "Couldn't save your preferences yet. The app still works on this device.");
 }
 
 export default function SetupScreen() {
   const router = useRouter();
   const reducedMotion = useReducedMotion();
+  const { syncToServer: syncConsentToServer } = useConsent();
   const {
     transactions: storeTransactions,
     addTransactions,
@@ -179,7 +191,12 @@ export default function SetupScreen() {
     lifeProfile,
     setLifeProfile,
   } = useFinance();
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(SIGN_IN_STEP);
+  const [hydrated, setHydrated] = useState(false);
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [signedIn, setSignedIn] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const [signInError, setSignInError] = useState<string | null>(null);
   const [rerun, setRerun] = useState(false);
   const [budgetStyle, setBudgetStyle] = useState<BudgetStyle>('guided-flexible');
   const [styleInfo, setStyleInfo] = useState<BudgetStyle | null>(null);
@@ -207,40 +224,98 @@ export default function SetupScreen() {
   const [transform] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
-    AsyncStorage.getItem(SETUP_COMPLETE_KEY)
-      .then((value) => setRerun(!!value))
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    AsyncStorage.getItem(WIZARD_STATE_KEY)
-      .then((raw) => {
-        if (!raw) return;
-        const parsed = JSON.parse(raw) as Partial<{
-          step: number;
-          budgetStyle: BudgetStyle;
-          persona: string;
-          selectedCategories: string[];
-          selectedSubcategories: Record<string, string[]>;
-          syncIntent: 'now' | 'later';
-        }>;
-        if (typeof parsed.step === 'number') setStep(Math.min(parsed.step, TRANSFORM_STEP - 1));
-        if (parsed.budgetStyle) setBudgetStyle(parsed.budgetStyle);
-        if (parsed.persona) setPersona(parsed.persona);
-        if (parsed.selectedCategories?.length) setSelectedCategories(parsed.selectedCategories);
-        if (parsed.selectedSubcategories) setSelectedSubcategories(parsed.selectedSubcategories);
-        if (parsed.syncIntent) setSyncIntent(parsed.syncIntent);
+    let mounted = true;
+    Promise.all([
+      authService
+        .getCurrentUser()
+        .then((currentUser) => ({ currentUser, hasSession: Boolean(currentUser) }))
+        .catch((error: unknown) => {
+          // No session returns null. A throw means a session exists and the profile
+          // request failed, so don't trap a returning user on the sign-in step.
+          if (mounted) setSignInError(userFacingError(error, "Couldn't check your account."));
+          return { currentUser: null as UserProfile | null, hasSession: true };
+        }),
+      AsyncStorage.getItem(WIZARD_STATE_KEY).catch(() => null),
+      AsyncStorage.getItem(SETUP_COMPLETE_KEY).catch(() => null),
+    ])
+      .then(([session, raw, setupComplete]) => {
+        if (!mounted) return;
+        setUser(session.currentUser);
+        setSignedIn(session.hasSession);
+        setRerun(!!setupComplete);
+        let savedStep: number | null = null;
+        let savedVersion: number | null = null;
+        if (raw) {
+          try {
+            const parsed = JSON.parse(raw) as Partial<{
+              version: number;
+              step: number;
+              budgetStyle: BudgetStyle;
+              persona: string;
+              selectedCategories: string[];
+              selectedSubcategories: Record<string, string[]>;
+              syncIntent: 'now' | 'later';
+            }>;
+            if (typeof parsed.step === 'number') savedStep = parsed.step;
+            if (typeof parsed.version === 'number') savedVersion = parsed.version;
+            if (parsed.budgetStyle) setBudgetStyle(parsed.budgetStyle);
+            if (parsed.persona) setPersona(parsed.persona);
+            if (parsed.selectedCategories?.length) setSelectedCategories(parsed.selectedCategories);
+            if (parsed.selectedSubcategories) setSelectedSubcategories(parsed.selectedSubcategories);
+            if (parsed.syncIntent) setSyncIntent(parsed.syncIntent);
+          } catch {
+            savedStep = null;
+          }
+        }
+        setStep(
+          resolveWizardStep({
+            savedStep,
+            savedVersion,
+            signedIn: session.hasSession,
+          })
+        );
+        setHydrated(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (mounted) setHydrated(true);
+      });
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   useEffect(() => {
-    if (step === TRANSFORM_STEP) return;
+    if (!hydrated || step === TRANSFORM_STEP) return;
     AsyncStorage.setItem(
       WIZARD_STATE_KEY,
-      JSON.stringify({ step, budgetStyle, persona, selectedCategories, selectedSubcategories, syncIntent })
+      JSON.stringify({
+        version: WIZARD_FLOW_VERSION,
+        step,
+        budgetStyle,
+        persona,
+        selectedCategories,
+        selectedSubcategories,
+        syncIntent,
+      })
     ).catch(() => {});
-  }, [budgetStyle, persona, selectedCategories, selectedSubcategories, step, syncIntent]);
+  }, [budgetStyle, hydrated, persona, selectedCategories, selectedSubcategories, step, syncIntent]);
+
+  const signIn = async (provider: 'apple' | 'google') => {
+    setSigningIn(true);
+    setSignInError(null);
+    try {
+      const signedInUser =
+        provider === 'apple' ? await authService.signInWithApple() : await authService.signInWithGoogle();
+      setUser(signedInUser);
+      setSignedIn(true);
+      await syncConsentToServer();
+      setStep((current) => (current === SIGN_IN_STEP ? STEP_WELCOME : current));
+    } catch (error) {
+      setSignInError(userFacingError(error, "Sign-in didn't go through."));
+    } finally {
+      setSigningIn(false);
+    }
+  };
 
   const applyPersona = (id: string) => {
     const nextPersona = personas.find((entry) => entry.id === id) ?? personas[0];
@@ -471,7 +546,7 @@ export default function SetupScreen() {
   };
 
   const isTransform = step === TRANSFORM_STEP;
-  const canGoBack = step > 0 && !isTransform;
+  const canGoBack = step > SIGN_IN_STEP && !isTransform;
 
   return (
     <View style={[styles.container, { backgroundColor: WizardColors.background }]}>
@@ -487,7 +562,7 @@ export default function SetupScreen() {
                 {isTransform ? 'Takeoff' : 'Penny the Wizard'}
               </ThemedText>
               <ThemedText style={{ color: WizardColors.textSecondary }}>
-                {rerun && step === 0 ? wizardScript.rerun : 'A few spells and the cockpit is yours.'}
+                {rerun && step === STEP_WELCOME ? wizardScript.rerun : 'A few spells and the cockpit is yours.'}
               </ThemedText>
             </View>
             {!isTransform ? <PennyBadge mode="wizard" /> : null}
@@ -503,12 +578,51 @@ export default function SetupScreen() {
             ])}>
             <View style={styles.stepTopper}>
               <ThemedText type="smallBold" style={{ color: WizardColors.text }}>
-                {isTransform ? 'Transformation' : `Spell ${step + 1}: ${spells[step]}`}
+                {isTransform ? 'Transformation' : `Spell ${step + 1}: ${WIZARD_STEPS[step]?.spell ?? ''}`}
               </ThemedText>
-              <StepDots total={spells.length} active={step} />
+              <StepDots total={WIZARD_STEPS.length} active={step} />
             </View>
 
-            {step === 0 && (
+            {step === SIGN_IN_STEP && (
+              <View style={styles.stepBody}>
+                <ThemedText type="section" style={{ color: WizardColors.text }}>
+                  “{wizardScript.signIn}”
+                </ThemedText>
+                <ThemedText style={{ color: WizardColors.textSecondary }}>
+                  Apple or Google, before anything else. Your plan stays with this account, on
+                  the phone and on the web, and a bank connection waits until this step is done.
+                </ThemedText>
+                {signedIn ? (
+                  <View style={styles.importPanel}>
+                    <ThemedText type="smallBold" style={{ color: WizardColors.primary }}>
+                      Signed in as {user?.displayName ?? user?.email ?? 'your account'}.
+                    </ThemedText>
+                    {signInError ? (
+                      <ThemedText type="small" style={{ color: WizardColors.warning }}>
+                        {signInError}
+                      </ThemedText>
+                    ) : null}
+                  </View>
+                ) : (
+                  <View style={styles.importPanel}>
+                    <PillButton tone="primary" disabled={!hydrated || signingIn} onPress={() => void signIn('apple')}>
+                      {signingIn ? 'Working...' : 'Continue with Apple'}
+                    </PillButton>
+                    <PillButton disabled={!hydrated || signingIn} onPress={() => void signIn('google')}>
+                      Continue with Google
+                    </PillButton>
+                    <ThemedText type="small" style={{ color: signInError ? WizardColors.warning : WizardColors.textSecondary }}>
+                      {signInError ??
+                        (hydrated
+                          ? 'Penny never sees your Apple or Google password.'
+                          : 'Checking your account...')}
+                    </ThemedText>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {step === STEP_WELCOME && (
               <View style={styles.stepBody}>
                 <ThemedText type="section" style={{ color: WizardColors.text }}>
                   “{wizardScript.welcome}”
@@ -520,59 +634,47 @@ export default function SetupScreen() {
               </View>
             )}
 
-            {step === 1 && (
+            {step === BANK_CONNECT_STEP && (
               <View style={styles.stepBody}>
                 <ThemedText type="section" style={{ color: WizardColors.text }}>
                   {wizardScript.summon}
                 </ThemedText>
                 <ThemedText style={{ color: WizardColors.textSecondary }}>
-                  Connect a bank and transactions show up on their own. Or stay fully private and
-                  import files from your bank. Both land on the same radar.
+                  {plaidConsentCopy.body} Or stay fully private and import a file from your bank.
+                  One tap starts either one.
                 </ThemedText>
-                <View style={styles.chips}>
-                  <ToggleChip
-                    label="Connect my bank"
-                    selected={syncIntent === 'now'}
-                    onPress={() => setSyncIntent('now')}
+                <View style={styles.importPanel}>
+                  <BankLinkButton
+                    label="Connect to bank"
+                    onStart={() => setSyncIntent('now')}
+                    onStatusChange={setBankLinkStatus}
                   />
-                  <ToggleChip
-                    label="Private import for now"
-                    selected={syncIntent === 'later'}
-                    onPress={() => setSyncIntent('later')}
-                  />
+                  <ThemedText type="small" style={{ color: WizardColors.textSecondary }}>
+                    {bankLinkStatus ?? 'Connect to bank opens Plaid immediately.'}
+                  </ThemedText>
                 </View>
-                {syncIntent === 'now' ? (
-                  <View style={styles.importPanel}>
-                    <BankLinkButton onStatusChange={setBankLinkStatus} />
-                    <ThemedText type="small" style={{ color: WizardColors.textSecondary }}>
-                      {bankLinkStatus ?? 'Plaid opens a secure window to pick your bank.'}
+                <View style={styles.importPanel}>
+                  <PillButton disabled={importing} onPress={() => void importBankFile()}>
+                    {importing ? 'Reading file…' : 'Import bank file'}
+                  </PillButton>
+                  <ThemedText type="small" style={{ color: WizardColors.textSecondary }}>
+                    CSV, XLS, and XLSX exports stay on this device.
+                  </ThemedText>
+                  {importSummary ? (
+                    <ThemedText type="smallBold" style={{ color: WizardColors.primary }}>
+                      {importSummary}
                     </ThemedText>
-                  </View>
-                ) : null}
-                {syncIntent === 'later' ? (
-                  <View style={styles.importPanel}>
-                    <PillButton tone="primary" disabled={importing} onPress={() => void importBankFile()}>
-                      {importing ? 'Reading file…' : 'Import bank file'}
-                    </PillButton>
-                    <ThemedText type="small" style={{ color: WizardColors.textSecondary }}>
-                      CSV, XLS, and XLSX exports stay on this device.
+                  ) : null}
+                  {importError ? (
+                    <ThemedText type="small" style={{ color: WizardColors.warning }}>
+                      {importError}
                     </ThemedText>
-                    {importSummary ? (
-                      <ThemedText type="smallBold" style={{ color: WizardColors.primary }}>
-                        {importSummary}
-                      </ThemedText>
-                    ) : null}
-                    {importError ? (
-                      <ThemedText type="small" style={{ color: WizardColors.warning }}>
-                        {importError}
-                      </ThemedText>
-                    ) : null}
-                  </View>
-                ) : null}
+                  ) : null}
+                </View>
               </View>
             )}
 
-            {step === 2 && (
+            {step === STEP_SORT && (
               <View style={styles.stepBody}>
                 <ThemedText type="section" style={{ color: WizardColors.text }}>
                   {wizardScript.sort}
@@ -631,7 +733,7 @@ export default function SetupScreen() {
               </View>
             )}
 
-            {step === 3 && (
+            {step === STEP_FLIGHT && (
               <View style={styles.stepBody}>
                 <ThemedText type="section" style={{ color: WizardColors.text }}>
                   {wizardScript.flightPlan}
@@ -791,8 +893,9 @@ export default function SetupScreen() {
                   </Pressable>
                   <PillButton
                     tone="primary"
-                    disabled={saving}
+                    disabled={saving || !hydrated || !canAdvanceWizard(step, signedIn)}
                     onPress={() => {
+                      if (!canAdvanceWizard(step, signedIn)) return;
                       if (step === TRANSFORM_STEP - 1) {
                         void approveFlightPlan();
                         return;

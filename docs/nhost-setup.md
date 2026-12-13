@@ -83,7 +83,7 @@ Replace `<subdomain>` below with the real subdomain. Region is `us-east-1`.
 - Authorized JavaScript origin: `https://<subdomain>.auth.us-east-1.nhost.run`
 - Authorized redirect URI: `https://<subdomain>.auth.us-east-1.nhost.run/v1/signin/provider/google/callback`
 
-The app then sends the user back to `pennypilot://auth/callback` on a phone, or to the web origin's `/auth/callback`, using PKCE. The verifier is kept in the iOS Keychain / Android Keystore, and in `sessionStorage` on web.
+The app sends the user back to exactly `pennypilot://auth/callback` on a phone (a dev build included; it does not put the Metro host in that URL), or to the web origin's `/auth/callback`, using PKCE. The verifier is kept in the iOS Keychain / Android Keystore, and in `sessionStorage` on web.
 
 **Plaid** (dashboard, not Nhost):
 

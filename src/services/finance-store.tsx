@@ -32,6 +32,7 @@ import {
 } from '@/domain/mobile-finance';
 import { env } from '@/config/env';
 import { initialSyncChoice, planConflictResolution } from '@/services/cloud-sync';
+import { userFacingError } from '@/services/user-facing-error';
 import { appStateService, authService, bankSyncService } from '@/services';
 import { buildBankTransactions, type CategorySource } from '@/services/bank-feed';
 import { guessFromRules } from '@/services/category-rules';
@@ -575,7 +576,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       setBankSync((previous) => ({
         ...previous,
         status: 'error',
-        message: error instanceof Error ? error.message : 'Bank sync failed.',
+        message: userFacingError(error, 'Bank sync failed.'),
       }));
     } finally {
       bankBusy.current = false;

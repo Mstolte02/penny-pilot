@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
@@ -6,9 +7,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Card, PennyBadge, PillButton } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { SETUP_COMPLETE_KEY } from '@/constants/penny-voice';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import { authService } from '@/services';
 import { completeNhostOAuthCallback } from '@/services/nhost-services';
+import { userFacingError } from '@/services/user-facing-error';
 
 export default function AuthCallbackScreen() {
   const params = useLocalSearchParams<{ code?: string; error?: string; error_description?: string }>();
@@ -50,15 +53,18 @@ export default function AuthCallbackScreen() {
     }
 
     finishSignIn()
-      .then(() => {
+      .then(async () => {
+        const setupDone = await AsyncStorage.getItem(SETUP_COMPLETE_KEY).catch(() => null);
         if (!mounted) return;
         setStatus('Signed in. Taking you back to Penny Pilot...');
-        redirectTimer = setTimeout(() => router.navigate('/auth'), 500);
+        // A first-run sign-in (including the web redirect) returns to the wizard.
+        // Someone who already finished setup goes home, where the restored plan lives.
+        redirectTimer = setTimeout(() => router.navigate(setupDone ? '/' : '/setup'), 500);
       })
       .catch((error: unknown) => {
         if (!mounted) return;
         setFailed(true);
-        setStatus(error instanceof Error ? error.message : 'Sign-in could not complete.');
+        setStatus(userFacingError(error, 'Sign-in could not complete.'));
       });
 
     return () => {

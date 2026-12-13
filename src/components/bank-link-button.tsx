@@ -4,14 +4,16 @@ const NATIVE_ONLY =
   "Plaid Link works in iOS and Android development builds. Expo Go and web can't load the native Plaid module.";
 
 type BankLinkButtonProps = {
+  label?: string;
   onStatusChange?: (message: string) => void;
   onConnected?: () => void;
+  onStart?: () => void;
 };
 
-export function BankLinkButton({ onStatusChange }: BankLinkButtonProps) {
+export function BankLinkButton({ label = 'Connect bank', onStatusChange }: BankLinkButtonProps) {
   return (
     <PillButton tone="primary" onPress={() => onStatusChange?.(NATIVE_ONLY)}>
-      Connect bank
+      {label}
     </PillButton>
   );
 }

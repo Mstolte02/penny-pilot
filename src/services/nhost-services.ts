@@ -1,5 +1,4 @@
 import { generatePKCEPair } from '@nhost/nhost-js/auth';
-import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { Platform } from 'react-native';
 
@@ -47,17 +46,14 @@ import {
   versionFrom,
   type SaveResult,
 } from '@/services/cloud-sync';
+import { authRedirectUrl, readAuthRedirect } from '@/services/oauth-redirect';
 import { drainSync, type SyncPage } from '@/services/sync-pages';
+import { userFacingError } from '@/services/user-facing-error';
 
 WebBrowser.maybeCompleteAuthSession();
 
 function messageFrom(error: unknown, fallback: string) {
-  if (error && typeof error === 'object' && 'body' in error) {
-    const body = (error as { body?: { error?: string; message?: string } }).body;
-    if (typeof body?.error === 'string') return body.error;
-    if (typeof body?.message === 'string') return body.message;
-  }
-  return error instanceof Error ? error.message : fallback;
+  return userFacingError(error, fallback);
 }
 
 async function callFunction<T>(path: string, body: unknown, fallback: string): Promise<T> {
@@ -77,27 +73,56 @@ async function startOAuth(provider: 'apple' | 'google') {
   const client = requireNhost();
   const { verifier, challenge } = await generatePKCEPair();
   await savePkceVerifier(verifier);
-  const redirectTo = Linking.createURL('auth/callback');
+  const redirectTo = authRedirectUrl({
+    os: Platform.OS,
+    origin: Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : null,
+  });
   const url = client.auth.signInProviderURL(provider, { redirectTo, codeChallenge: challenge });
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
     window.location.assign(url);
     return new Promise(() => undefined);
   }
-  const result = await WebBrowser.openAuthSessionAsync(url, redirectTo);
-  if (result.type !== 'success') {
+  let result: Awaited<ReturnType<typeof WebBrowser.openAuthSessionAsync>>;
+  try {
+    result = await WebBrowser.openAuthSessionAsync(url, redirectTo);
+  } catch (error) {
+    throw new Error(userFacingError(error, `${provider} sign-in couldn't be opened.`));
+  }
+  if (result.type !== 'success' || !('url' in result) || !result.url) {
     throw new Error(`${provider} sign-in was cancelled or could not complete.`);
   }
-  const code = new URL(result.url).searchParams.get('code');
-  if (!code) throw new Error(`${provider} sign-in did not return an authorization code.`);
-  await completeNhostOAuthCallback(code);
+  const parsed = readAuthRedirect(result.url);
+  if (parsed.error) {
+    throw new Error(userFacingError(new Error(parsed.error), `${provider} sign-in didn't go through.`));
+  }
+  if (!parsed.code) throw new Error(`${provider} sign-in did not return an authorization code.`);
+  await completeNhostOAuthCallback(parsed.code);
 }
 
-export async function completeNhostOAuthCallback(code: string) {
+/** One exchange shared by the auth session and the /auth/callback route. */
+let pendingExchange: Promise<void> | null = null;
+
+export function completeNhostOAuthCallback(code: string) {
+  if (!pendingExchange) {
+    pendingExchange = exchangeAuthorizationCode(code).finally(() => {
+      pendingExchange = null;
+    });
+  }
+  return pendingExchange;
+}
+
+async function exchangeAuthorizationCode(code: string) {
   const verifier = await takePkceVerifier();
   if (!verifier) {
+    // The auth session and the deep link can both arrive. The first exchange wins.
+    if (currentNhostUserId()) return;
     throw new Error('Sign-in could not be verified. Start it again from this device.');
   }
-  await requireNhost().auth.tokenExchange({ code, codeVerifier: verifier });
+  try {
+    await requireNhost().auth.tokenExchange({ code, codeVerifier: verifier });
+  } catch (error) {
+    throw new Error(userFacingError(error, 'Sign-in could not be completed.'));
+  }
 }
 
 async function loadProfile(userId: string): Promise<UserProfile> {

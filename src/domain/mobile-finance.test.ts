@@ -60,6 +60,42 @@ describe('safe to spend', () => {
     expect(safe.remaining).toBe(60);
     expect(safe.daysLeft).toBe(16);
     expect(safe.perDay).toBeCloseTo(60 / 16);
+    expect(safe.setAside).toBe(0);
+  });
+
+  test('subtracts a monthly set-aside from what is safe to spend', () => {
+    const transactions = [
+      expense('2026-01-02', 100, 'Food', 'Groceries'),
+      expense('2026-02-02', 100, 'Food', 'Groceries'),
+      expense('2026-03-02', 100, 'Food', 'Groceries'),
+      expense('2026-04-02', 100, 'Food', 'Groceries'),
+      expense('2026-05-02', 100, 'Food', 'Groceries'),
+      expense('2026-06-02', 40, 'Food', 'Groceries'),
+    ];
+    const safe = safeToSpendToday(plan, transactions, new Date(2026, 5, 15), 20);
+
+    expect(safe.flexBudget).toBe(100);
+    expect(safe.flexSpent).toBe(40);
+    expect(safe.setAside).toBe(20);
+    expect(safe.remaining).toBe(40);
+    expect(safe.perDay).toBeCloseTo(40 / 16);
+  });
+
+  test('uses the planned flexible amount when there is no spending history', () => {
+    const emptyPlan: BudgetPlan = {
+      income: [],
+      sections: [
+        {
+          title: 'Spending',
+          lines: [{ name: 'Everything else', type: 'variable', monthly: 600 }],
+        },
+      ],
+    };
+    const safe = safeToSpendToday(emptyPlan, [], new Date(2026, 5, 15));
+    expect(safe.flexBudget).toBe(600);
+    expect(safe.flexSpent).toBe(0);
+    expect(safe.remaining).toBe(600);
+    expect(safe.perDay).toBeGreaterThan(0);
   });
 });
 

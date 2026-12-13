@@ -137,6 +137,8 @@ export type SafeToSpend = {
   month: string;
   flexBudget: number;
   flexSpent: number;
+  /** Monthly amount held back for yearly and planned one-time costs. */
+  setAside: number;
   remaining: number;
   daysLeft: number;
   perDay: number;
@@ -150,11 +152,17 @@ export type SafeToSpend = {
  *
  * Anchored to the real current month/day: early in the month you see close to the full
  * daily allowance, and it draws down as real spending lands. `now` is injectable for tests.
+ *
+ * `monthlySetAside` is the monthly slice of yearly and planned one-time costs. It comes
+ * out of the flexible money before the daily number is split, so a once-a-year bill is
+ * already in today's figure. Callers show $0 when `perDay` is not positive, and use a
+ * negative `remaining` as "over by" for the month.
  */
 export function safeToSpendToday(
   plan: BudgetPlan,
   transactions: MobileTransaction[],
-  now: Date = new Date()
+  now: Date = new Date(),
+  monthlySetAside = 0
 ): SafeToSpend {
   const budget = summarizeBudget(plan, transactions, now);
   const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -186,7 +194,8 @@ export function safeToSpendToday(
   const flexSpent = transactions
     .filter((transaction) => monthKey(transaction.date) === month && isFlexible(transaction))
     .reduce((sum, transaction) => sum + transaction.moneyOut, 0);
-  const remaining = flexBudget - flexSpent;
+  const setAside = Number.isFinite(monthlySetAside) ? Math.max(0, monthlySetAside) : 0;
+  const remaining = flexBudget - flexSpent - setAside;
 
   const totalDays = daysInMonthOf(month) || 30;
   const dayOfMonth = Math.min(totalDays, Math.max(1, now.getDate()));
@@ -196,6 +205,7 @@ export function safeToSpendToday(
     month,
     flexBudget,
     flexSpent,
+    setAside,
     remaining,
     daysLeft,
     perDay: remaining / daysLeft,
@@ -370,6 +380,8 @@ function budgetLineAmount(
 
   const forecast = line.forecast ?? { method: 'avg6', alpha: EWMA_ALPHA };
   const values = budgetLineMonthlyActuals(line, transactions, sectionTitle, now);
+  // No history yet: the amount the person confirmed (or the manual fallback) is the plan.
+  if (values.length === 0) return line.monthly ?? 0;
 
   if (forecast.method === 'ewma') {
     return ewmaForecast(values, forecast.alpha ?? EWMA_ALPHA);

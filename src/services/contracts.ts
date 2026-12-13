@@ -99,11 +99,26 @@ export interface CategorizationSuggestion {
 }
 
 /** An AI guess for one merchant name, in one of the person's own categories. */
-export type MerchantGuess = {
-  merchant: string;
+export type MerchantGuessPart = {
   category: string;
   subcategory: string | null;
   confidence: 'high' | 'low';
+};
+
+/** What the phone sends per merchant. Amounts are rounded dollars, with no dates. */
+export type MerchantToGuess = {
+  merchant: string;
+  amounts: number[];
+  bankCategory: string | null;
+  yourPick: string | null;
+};
+
+/** An AI guess for one merchant. With splitAt, `over` covers amounts at or above it and `under` the rest. */
+export type MerchantGuess = {
+  merchant: string;
+  splitAt: number | null;
+  over: MerchantGuessPart;
+  under: MerchantGuessPart | null;
 };
 
 export interface CategorizationService {
@@ -112,7 +127,7 @@ export interface CategorizationService {
    * the category list leave the phone. Merchants it cannot place are left out.
    */
   guessMerchants(
-    merchants: string[],
+    merchants: MerchantToGuess[],
     categories: { category: string; subcategories: string[] }[]
   ): Promise<MerchantGuess[]>;
   suggestCategory(transaction: Transaction): Promise<CategorizationSuggestion>;

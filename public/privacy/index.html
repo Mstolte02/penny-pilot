@@ -87,7 +87,7 @@
         <li><strong>You can use Penny Pilot without an account.</strong> In that mode, everything — transactions you import or enter, budgets, goals — stays on your device. We never see it.</li>
         <li>If you <strong>sign in</strong> (with Apple or Google), your data syncs to our backend so it survives device changes. We store only what the app needs to work.</li>
         <li>If you <strong>connect a bank</strong> through Plaid, transaction and balance data flows from your bank to our backend via Plaid. We never see or store your bank username or password.</li>
-        <li>To speed up sorting, Penny Pilot can ask an AI model (Anthropic&rsquo;s Claude) to guess a category for <strong>merchant names</strong> it cannot place. Only the merchant names and your list of budget categories are sent &mdash; never amounts, dates, account details, your name, or your email.</li>
+        <li>To speed up sorting, Penny Pilot can ask an AI model (Anthropic&rsquo;s Claude) to guess categories for merchants in your review list. For each merchant it sends the name, rounded purchase amounts, the bank&rsquo;s category, and the category you picked for it before, with your list of budget categories &mdash; never dates, account details, your name, or your email.</li>
         <li>We don&rsquo;t sell your data, we don&rsquo;t show ads, and we don&rsquo;t share your data with anyone except the service providers listed below who are required to run the app.</li>
       </ul>
 
@@ -119,10 +119,12 @@
       <p>
         Solely to provide the app&rsquo;s features: showing your transactions, suggesting
         categories, building budgets, and projecting savings. Categorization and forecasting run
-        on your data alone. When you review transactions while signed in, merchant names that
-        neither your past choices nor your bank could categorize are sent with your category
-        list to an AI model, which returns a suggested category. You confirm or change every
-        suggestion before it is saved. The suggestions are stored on your device so the same
+        on your data alone. When you review transactions while signed in, each merchant waiting
+        for review is sent to an AI model with its rounded purchase amounts (so, for example,
+        gas and snacks at the same station can be told apart), the bank&rsquo;s category, and
+        any category you picked for it before, together with your category list. The model
+        returns a suggested category. Nothing is saved until you accept it, one merchant at a
+        time or with Accept all. The suggestions are stored on your device so the same
         merchant is not sent again. We do not currently use anyone&rsquo;s data to train models or build
         profiles across users, and if that ever changes it will be disclosed here first, before
         it ships.
@@ -145,7 +147,7 @@
         <tr>
           <td><a href="https://www.anthropic.com/legal/privacy">Anthropic</a></td>
           <td>AI category suggestions</td>
-          <td>Merchant names from transactions waiting for review, and the names of your budget categories. No amounts, dates, account details, or identity. Under Anthropic&rsquo;s commercial terms, this data is not used to train its models.</td>
+          <td>For merchants waiting for review: the merchant name, rounded purchase amounts, the bank&rsquo;s category, and your earlier pick; plus the names of your budget categories. No dates, account details, or identity. Under Anthropic&rsquo;s commercial terms, this data is not used to train its models.</td>
         </tr>
         <tr>
           <td>Apple / Google</td>

@@ -1,48 +1,99 @@
-import { buildReviewGroups, merchantsToAsk, needsOneAtATime, sureGroups, type ReviewRow } from './review-groups';
+import { buildReviewGroups, needsOneAtATime, sureGroups, type AiGuess, type ReviewRow } from './review-groups';
 
-function row(id: string, item: string, moneyOut: number, category = 'Uncategorized'): ReviewRow {
-  return { id, date: `2026-12-${id.padStart(2, '0')}`, item, moneyOut, category, subcategory: null };
+function row(id: string, item: string, moneyOut: number, category = 'Uncategorized', subcategory: string | null = null): ReviewRow {
+  return { id, date: `2026-12-${id.padStart(2, '0')}`, item, moneyOut, category, subcategory };
 }
 
-const known = new Set(['Food', 'Transport', 'Shopping']);
+const known = new Set(['Food::', 'Food::Snacks', 'Food::Groceries', 'Transport::', 'Transport::Gas', 'Shopping::']);
+const isKnownCategory = (category: string, subcategory: string | null) => known.has(`${category}::${subcategory ?? ''}`);
 
-describe('buildReviewGroups', () => {
-  const rows = [
-    row('1', 'KROGER #123', 40),
-    row('2', 'Kroger 4567', 60, 'Food'),
-    row('3', 'SHELL OIL 5544', 30, 'Transport'),
-    row('4', 'Venmo payment', 20),
-    row('5', 'AMZN Mktp', 15),
-  ];
+const rows = [
+  row('1', 'KROGER #123', 40),
+  row('2', 'Kroger 4567', 60, 'Food'),
+  row('3', 'SHELL OIL 5544', 52, 'Transport', 'Gas'),
+  row('4', 'Shell Oil 5544', 5, 'Transport', 'Gas'),
+  row('5', 'Shell Oil 5544', 48, 'Transport', 'Gas'),
+  row('6', 'Venmo payment', 20),
+  row('7', 'AMZN Mktp', 15, 'Shopping'),
+];
 
-  const { groups, oneAtATime } = buildReviewGroups(rows, {
-    remembered: (merchant) => (merchant.toLowerCase().includes('kroger') ? { category: 'Food', subcategory: null } : null),
-    aiGuesses: { 'amzn mktp': { category: 'Shopping', subcategory: null, confidence: 'low' } },
-    isKnownCategory: (category) => known.has(category),
+const krogerPick = (merchant: string) =>
+  merchant.toLowerCase().includes('kroger') ? { category: 'Food', subcategory: 'Groceries' } : null;
+
+describe('before the AI answers', () => {
+  const { groups, oneAtATime, toAsk } = buildReviewGroups(rows, {
+    remembered: krogerPick,
+    aiGuesses: {},
+    isKnownCategory,
   });
 
   it('puts one merchant in one group, biggest first', () => {
-    expect(groups.map((group) => group.ids.length)).toEqual([2, 1, 1]);
-    expect(groups[0]).toMatchObject({ key: 'kroger', total: 100, latestDate: '2026-12-02' });
+    expect(groups.map((group) => [group.key, group.ids.length])).toEqual([
+      ['shell oil', 3],
+      ['kroger', 2],
+      ['amzn mktp', 1],
+    ]);
   });
 
   it('sends person-to-person money to one at a time', () => {
-    expect(oneAtATime.map((item) => item.id)).toEqual(['4']);
+    expect(oneAtATime.map((item) => item.id)).toEqual(['6']);
   });
 
-  it('prefers the person, then AI, then the bank', () => {
+  it('trusts your earlier pick and leaves the bank unsure', () => {
     const byKey = Object.fromEntries(groups.map((group) => [group.key, group.suggestion]));
-    expect(byKey.kroger).toMatchObject({ category: 'Food', source: 'you', sure: true });
-    expect(byKey['amzn mktp']).toMatchObject({ category: 'Shopping', source: 'ai', sure: false });
-    expect(byKey['shell oil']).toMatchObject({ category: 'Transport', source: 'bank', sure: false });
+    expect(byKey.kroger).toEqual({ category: 'Food', subcategory: 'Groceries', sure: true });
+    expect(byKey['shell oil']).toEqual({ category: 'Transport', subcategory: 'Gas', sure: false });
   });
 
-  it('only sure groups go into Accept all', () => {
-    expect(sureGroups(groups).map((group) => group.key)).toEqual(['kroger']);
+  it('asks the AI with amounts, the bank hint and your pick', () => {
+    expect(toAsk.find((entry) => entry.key === 'kroger')).toEqual({
+      key: 'kroger',
+      merchant: 'KROGER #123',
+      amounts: [40, 60],
+      bankCategory: 'Food',
+      yourPick: 'Food › Groceries',
+    });
+    expect(toAsk.find((entry) => entry.key === 'shell oil')?.amounts).toEqual([52, 5, 48]);
+  });
+});
+
+describe('after the AI answers', () => {
+  const aiGuesses: Record<string, AiGuess> = {
+    'shell oil': {
+      splitAt: 15,
+      over: { category: 'Transport', subcategory: 'Gas', confidence: 'high' },
+      under: { category: 'Food', subcategory: 'Snacks', confidence: 'low' },
+    },
+    kroger: { splitAt: null, over: { category: 'Food', subcategory: 'Groceries', confidence: 'low' }, under: null },
+    'amzn mktp': { splitAt: null, over: { category: 'Shopping', subcategory: null, confidence: 'low' }, under: null },
+  };
+  const { groups, toAsk } = buildReviewGroups(rows, { remembered: krogerPick, aiGuesses, isKnownCategory });
+  const byKey = Object.fromEntries(groups.map((group) => [group.key, group]));
+
+  it('splits a merchant by amount', () => {
+    expect(byKey['shell oil|over']).toMatchObject({ band: '$15 and up', ids: ['3', '5'], merchantKey: 'shell oil' });
+    expect(byKey['shell oil|under']).toMatchObject({ band: 'under $15', ids: ['4'] });
   });
 
-  it('asks the AI only about merchants with no choice and no guess', () => {
-    expect(merchantsToAsk(groups).map((group) => group.key)).toEqual(['shell oil']);
+  it('is sure when the AI agrees with you, or is confident and you never picked', () => {
+    expect(byKey.kroger.suggestion?.sure).toBe(true);
+    expect(byKey['shell oil|over'].suggestion).toEqual({ category: 'Transport', subcategory: 'Gas', sure: true });
+    expect(byKey['shell oil|under'].suggestion?.sure).toBe(false);
+    expect(byKey['amzn mktp'].suggestion?.sure).toBe(false);
+    expect(sureGroups(groups).map((group) => group.key).sort()).toEqual(['kroger', 'shell oil|over']);
+  });
+
+  it('does not ask again', () => {
+    expect(toAsk).toEqual([]);
+  });
+
+  it('is not sure when the AI disagrees with your pick', () => {
+    const { groups: disagreeing } = buildReviewGroups([row('1', 'Kroger', 40)], {
+      remembered: krogerPick,
+      aiGuesses: { kroger: { splitAt: null, over: { category: 'Shopping', subcategory: null, confidence: 'high' }, under: null } },
+      isKnownCategory,
+    });
+    expect(disagreeing[0].suggestion).toEqual({ category: 'Shopping', subcategory: null, sure: false });
   });
 });
 

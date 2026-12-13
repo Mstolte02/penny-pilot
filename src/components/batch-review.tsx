@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -8,7 +9,7 @@ import { formatTransactionMoney, type CategoryOption } from '@/components/transa
 import { Radius, Spacing } from '@/constants/theme';
 import {
   buildReviewGroups,
-  merchantsToAsk,
+  choiceLabel,
   sureGroups,
   type AiGuess,
   type ReviewGroup,
@@ -18,18 +19,11 @@ import { categorizationService } from '@/services';
 import type { StoredTransaction } from '@/services/finance-store';
 import { rememberedMerchantChoice, type MerchantChoice } from '@/services/merchant-memory';
 
-/** AI guesses stay on this phone, by merchant key, so a name is only sent once. */
-const AI_GUESSES_KEY = 'penny:aiMerchantGuesses';
-
-const SOURCE_LABEL = {
-  you: 'You picked this before',
-  ai: 'Penny’s guess',
-  bank: 'Bank’s guess',
-} as const;
-
-function choiceLabel(choice: MerchantChoice) {
-  return choice.subcategory ? `${choice.category} › ${choice.subcategory}` : choice.category;
-}
+/**
+ * AI guesses stay on this phone, by merchant key, so a merchant is only sent once.
+ * v2 holds amount splits; guesses saved before amounts were sent are asked again.
+ */
+const AI_GUESSES_KEY = 'penny:aiMerchantGuesses:v2';
 
 async function loadSavedGuesses(): Promise<Record<string, AiGuess>> {
   try {
@@ -78,7 +72,7 @@ export function BatchReviewModal({
     return set;
   }, [categoryOptions]);
 
-  const { groups, oneAtATime } = useMemo(
+  const { groups, oneAtATime, toAsk } = useMemo(
     () =>
       buildReviewGroups(rows, {
         remembered: (merchant) => rememberedMerchantChoice(allTransactions, merchant),
@@ -113,25 +107,25 @@ export function BatchReviewModal({
     };
   }, [visible]);
 
-  // Ask the AI once per open about merchants nothing else could place.
+  // Ask the AI once per open about each merchant it has not seen, with every signal.
   useEffect(() => {
     if (!visible || asking) return;
-    const toAsk = merchantsToAsk(groups).filter((entry) => !askedKeys.current.has(entry.key));
-    if (toAsk.length === 0 || categoryOptions.length === 0) return;
-    for (const entry of toAsk) askedKeys.current.add(entry.key);
+    const fresh = toAsk.filter((entry) => !askedKeys.current.has(entry.key));
+    if (fresh.length === 0 || categoryOptions.length === 0) return;
+    for (const entry of fresh) askedKeys.current.add(entry.key);
     setAsking(true);
     setAiNote(null);
-    const keyByName = new Map(toAsk.map((entry) => [entry.merchant, entry.key]));
+    const keyByName = new Map(fresh.map((entry) => [entry.merchant.trim().toLowerCase(), entry.key]));
     categorizationService
       .guessMerchants(
-        toAsk.map((entry) => entry.merchant),
+        fresh.map(({ key: _key, ...entry }) => entry),
         categoryOptions.filter((option) => option.category !== 'Income')
       )
       .then(async (guesses) => {
         const saved = await loadSavedGuesses();
         for (const guess of guesses) {
-          const key = keyByName.get(guess.merchant);
-          if (key) saved[key] = { category: guess.category, subcategory: guess.subcategory, confidence: guess.confidence };
+          const key = keyByName.get(guess.merchant.trim().toLowerCase());
+          if (key) saved[key] = { splitAt: guess.splitAt, over: guess.over, under: guess.under };
         }
         await AsyncStorage.setItem(AI_GUESSES_KEY, JSON.stringify(saved));
         setAiGuesses(saved);
@@ -140,7 +134,7 @@ export function BatchReviewModal({
         setAiNote(error instanceof Error ? error.message : 'Penny could not guess right now.');
       })
       .finally(() => setAsking(false));
-  }, [visible, asking, groups, categoryOptions]);
+  }, [visible, asking, toAsk, categoryOptions]);
 
   const choiceFor = (group: ReviewGroup): MerchantChoice | null => picked[group.key] ?? group.suggestion;
 
@@ -194,7 +188,7 @@ export function BatchReviewModal({
                       Penny is sure about {sureCount} {sureCount === 1 ? 'transaction' : 'transactions'}
                     </ThemedText>
                     <ThemedText type="small" style={{ color: '#E8E1D4' }}>
-                      {sure.length} {sure.length === 1 ? 'merchant' : 'merchants'} you sorted before, or that are clear
+                      Your past picks and Penny agree
                     </ThemedText>
                   </View>
                   <PillButton tone="primary" onPress={acceptAll}>
@@ -216,23 +210,29 @@ export function BatchReviewModal({
               <ScrollView style={styles.list} contentContainerStyle={styles.listBody} keyboardShouldPersistTaps="handled">
                 {groups.map((group) => {
                   const choice = choiceFor(group);
-                  const source = picked[group.key] ? 'Your pick' : group.suggestion ? SOURCE_LABEL[group.suggestion.source] : 'No guess yet';
                   const pickerOpen = openPicker === group.key;
                   return (
                     <View key={group.key} style={[styles.row, { borderColor: theme.border }]}>
                       <View style={styles.rowTop}>
                         <View style={styles.headerCopy}>
                           <ThemedText type="smallBold" numberOfLines={1}>
-                            {group.merchant} · {group.ids.length}
+                            {group.merchant}
+                            {group.band ? (
+                              <ThemedText type="small" style={{ color: theme.leather }}>{` · ${group.band}`}</ThemedText>
+                            ) : null}
+                            {` · ${group.ids.length}`}
                           </ThemedText>
                           <ThemedText type="small" themeColor="textSecondary">
                             {formatTransactionMoney(group.total)}
                           </ThemedText>
                         </View>
+                        {group.suggestion?.sure && !picked[group.key] ? (
+                          <Ionicons name="checkmark-circle-outline" size={20} color={theme.success} accessibilityLabel="Penny is sure" />
+                        ) : null}
                         <Pressable
                           disabled={!choice}
                           onPress={() => accept(group)}
-                          accessibilityLabel={`Accept ${group.merchant}`}
+                          accessibilityLabel={`Accept ${group.merchant}${group.band ? ` ${group.band}` : ''}`}
                           style={[
                             styles.check,
                             { backgroundColor: choice ? theme.success : theme.backgroundSelected, borderColor: theme.border },
@@ -249,7 +249,7 @@ export function BatchReviewModal({
                           {choice ? choiceLabel(choice) : 'Choose a category'}
                         </ThemedText>
                         <ThemedText type="small" themeColor="textSecondary">
-                          {source} {pickerOpen ? '⌃' : '⌄'}
+                          {pickerOpen ? '⌃' : '⌄'}
                         </ThemedText>
                       </Pressable>
                       {pickerOpen ? (

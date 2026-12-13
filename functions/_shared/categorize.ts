@@ -2,21 +2,36 @@
  * Input checks and answer checks for categorize-merchants. Kept apart from the
  * handler so they can be tested without calling the model.
  *
- * Only merchant names and the person's own category list go to the model. No
- * amounts, dates, account names or user ids.
+ * Per merchant, the phone sends the name, rounded amounts, the bank's category and
+ * the person's earlier pick. No dates, account names or user ids.
  */
 
 export const MAX_MERCHANTS = 60;
 export const MAX_CATEGORIES = 80;
+export const MAX_AMOUNTS = 25;
 const MAX_TEXT = 80;
 
 export type CategoryList = { category: string; subcategories: string[] }[];
 
-export type MerchantGuess = {
+export type MerchantInput = {
   merchant: string;
+  amounts: number[];
+  bankCategory: string | null;
+  yourPick: string | null;
+};
+
+export type GuessPart = {
   category: string;
   subcategory: string | null;
   confidence: 'high' | 'low';
+};
+
+export type MerchantGuess = {
+  merchant: string;
+  /** Null: one category for every amount. Otherwise `over` is for amounts at or above it. */
+  splitAt: number | null;
+  over: GuessPart;
+  under: GuessPart | null;
 };
 
 function cleanText(value: unknown): string | null {
@@ -25,13 +40,34 @@ function cleanText(value: unknown): string | null {
   return trimmed || null;
 }
 
+function cleanAmounts(value: unknown): number[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((amount): amount is number => typeof amount === 'number' && Number.isFinite(amount))
+    .map((amount) => Math.round(Math.abs(amount)))
+    .slice(0, MAX_AMOUNTS);
+}
+
 /** The request body, checked and trimmed. Throws a message the caller may show. */
-export function readCategorizeRequest(body: unknown): { merchants: string[]; categories: CategoryList } {
+export function readCategorizeRequest(body: unknown): { merchants: MerchantInput[]; categories: CategoryList } {
   const input = (body ?? {}) as { merchants?: unknown; categories?: unknown };
   if (!Array.isArray(input.merchants) || !Array.isArray(input.categories)) {
     throw new Error('Send merchants and categories.');
   }
-  const merchants = [...new Set(input.merchants.map(cleanText).filter((name): name is string => name != null))];
+  const seen = new Set<string>();
+  const merchants: MerchantInput[] = [];
+  for (const raw of input.merchants) {
+    const entry = (typeof raw === 'string' ? { merchant: raw } : raw ?? {}) as Record<string, unknown>;
+    const merchant = cleanText(entry.merchant);
+    if (!merchant || seen.has(merchant.toLowerCase())) continue;
+    seen.add(merchant.toLowerCase());
+    merchants.push({
+      merchant,
+      amounts: cleanAmounts(entry.amounts),
+      bankCategory: cleanText(entry.bankCategory),
+      yourPick: cleanText(entry.yourPick),
+    });
+  }
   if (merchants.length === 0) throw new Error('Send at least one merchant.');
   if (merchants.length > MAX_MERCHANTS) throw new Error(`Send at most ${MAX_MERCHANTS} merchants at a time.`);
 
@@ -50,21 +86,42 @@ export function readCategorizeRequest(body: unknown): { merchants: string[]; cat
 }
 
 export const CATEGORIZE_SYSTEM = [
-  'You sort bank transaction merchant names into a household budget.',
-  'For each merchant, pick the one category (and subcategory, when the category has any) from the list that the spending most likely belongs to.',
+  'You sort bank transaction merchants into a household budget.',
+  'For each merchant you get its purchase amounts in dollars, the bank\'s own category when there is one, and the category the person picked for it before when there is one.',
+  'Weigh all of these together. The person\'s earlier pick is strong evidence; the bank\'s category is a weak hint.',
   'Use only categories and subcategories from the list, spelled exactly as given.',
-  'Say confidence "high" only when the merchant name alone makes the category clear, like a grocery chain or a gas station.',
-  'Say "low" for anything a person would have to think about: marketplaces, payment apps, names you do not recognize, or merchants that sell many kinds of things.',
+  'When the amounts show two kinds of purchase at one merchant, split it: set splitAt to a dollar amount, "over" for purchases at or above it, and "under" for purchases below it. Example: a gas station with $4-$8 and $40-$60 purchases splits at about $15 into snacks under and gas over.',
+  'Split only when the amounts clearly fall into two groups that belong in different categories. Otherwise set splitAt and under to null and put the one category in "over".',
+  'Say confidence "high" only when the evidence makes the category clear, or when your answer matches the person\'s earlier pick.',
+  'Say "low" for anything a person would have to think about: marketplaces, names you do not recognize, or merchants that sell many kinds of things.',
 ].join(' ');
 
-export function categorizePrompt(merchants: string[], categories: CategoryList) {
+export function categorizePrompt(merchants: MerchantInput[], categories: CategoryList) {
   const list = categories
     .map((entry) =>
       entry.subcategories.length > 0 ? `- ${entry.category}: ${entry.subcategories.join(', ')}` : `- ${entry.category}`
     )
     .join('\n');
-  return `Categories:\n${list}\n\nMerchants:\n${merchants.map((name) => `- ${name}`).join('\n')}`;
+  const lines = merchants.map((entry) => {
+    const parts = [`- ${entry.merchant}`];
+    if (entry.amounts.length > 0) parts.push(`amounts: ${entry.amounts.map((amount) => `$${amount}`).join(', ')}`);
+    if (entry.bankCategory) parts.push(`bank says: ${entry.bankCategory}`);
+    if (entry.yourPick) parts.push(`person picked before: ${entry.yourPick}`);
+    return parts.join(' | ');
+  });
+  return `Categories:\n${list}\n\nMerchants:\n${lines.join('\n')}`;
 }
+
+const PART_SCHEMA = {
+  type: 'object',
+  properties: {
+    category: { type: 'string' },
+    subcategory: { type: ['string', 'null'] },
+    confidence: { type: 'string', enum: ['high', 'low'] },
+  },
+  required: ['category', 'subcategory', 'confidence'],
+  additionalProperties: false,
+} as const;
 
 export const CATEGORIZE_SCHEMA = {
   type: 'object',
@@ -75,11 +132,11 @@ export const CATEGORIZE_SCHEMA = {
         type: 'object',
         properties: {
           merchant: { type: 'string' },
-          category: { type: 'string' },
-          subcategory: { type: ['string', 'null'] },
-          confidence: { type: 'string', enum: ['high', 'low'] },
+          splitAt: { type: ['number', 'null'] },
+          over: PART_SCHEMA,
+          under: { anyOf: [PART_SCHEMA, { type: 'null' }] },
         },
-        required: ['merchant', 'category', 'subcategory', 'confidence'],
+        required: ['merchant', 'splitAt', 'over', 'under'],
         additionalProperties: false,
       },
     },
@@ -88,12 +145,22 @@ export const CATEGORIZE_SCHEMA = {
   additionalProperties: false,
 } as const;
 
+function checkPart(raw: unknown, byCategory: Map<string, CategoryList[number]>): GuessPart | null {
+  const part = (raw ?? {}) as Record<string, unknown>;
+  const entry = typeof part.category === 'string' ? byCategory.get(part.category.trim().toLowerCase()) : undefined;
+  if (!entry) return null;
+  const wanted = typeof part.subcategory === 'string' ? part.subcategory.trim().toLowerCase() : null;
+  const subcategory = wanted ? entry.subcategories.find((name) => name.toLowerCase() === wanted) ?? null : null;
+  return { category: entry.category, subcategory, confidence: part.confidence === 'high' ? 'high' : 'low' };
+}
+
 /**
  * Keeps only answers for merchants that were asked about, in categories that exist.
- * A subcategory the category does not have is dropped rather than trusted.
+ * A subcategory the category does not have is dropped rather than trusted. A bad
+ * split falls back to one category.
  */
-export function checkGuesses(raw: unknown, merchants: string[], categories: CategoryList): MerchantGuess[] {
-  const asked = new Map(merchants.map((name) => [name.toLowerCase(), name]));
+export function checkGuesses(raw: unknown, merchants: MerchantInput[], categories: CategoryList): MerchantGuess[] {
+  const asked = new Map(merchants.map((entry) => [entry.merchant.toLowerCase(), entry.merchant]));
   const byCategory = new Map(categories.map((entry) => [entry.category.toLowerCase(), entry]));
   const guesses = ((raw ?? {}) as { guesses?: unknown }).guesses;
   if (!Array.isArray(guesses)) return [];
@@ -102,16 +169,15 @@ export function checkGuesses(raw: unknown, merchants: string[], categories: Cate
   for (const item of guesses) {
     const guess = (item ?? {}) as Record<string, unknown>;
     const merchant = typeof guess.merchant === 'string' ? asked.get(guess.merchant.trim().toLowerCase()) : undefined;
-    const entry = typeof guess.category === 'string' ? byCategory.get(guess.category.trim().toLowerCase()) : undefined;
-    if (!merchant || !entry || kept.has(merchant)) continue;
-    const wanted = typeof guess.subcategory === 'string' ? guess.subcategory.trim().toLowerCase() : null;
-    const subcategory = wanted ? entry.subcategories.find((name) => name.toLowerCase() === wanted) ?? null : null;
-    kept.set(merchant, {
-      merchant,
-      category: entry.category,
-      subcategory,
-      confidence: guess.confidence === 'high' ? 'high' : 'low',
-    });
+    if (!merchant || kept.has(merchant)) continue;
+    const over = checkPart(guess.over, byCategory);
+    if (!over) continue;
+    const under = guess.under == null ? null : checkPart(guess.under, byCategory);
+    const splitAt =
+      typeof guess.splitAt === 'number' && Number.isFinite(guess.splitAt) && guess.splitAt > 0 && under
+        ? Math.round(guess.splitAt)
+        : null;
+    kept.set(merchant, { merchant, splitAt, over, under: splitAt == null ? null : under });
   }
   return [...kept.values()];
 }

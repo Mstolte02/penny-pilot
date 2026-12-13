@@ -1,9 +1,12 @@
 /**
- * Batch review: puts rows that wait for review into one group per merchant, and
- * picks one suggestion per group. The person accepts a whole group with one tap.
+ * Batch review: puts rows that wait for review into groups by merchant, and picks
+ * one suggestion per group. The person accepts a whole group with one tap.
  *
- * Suggestion order: what the person picked before for this merchant, then the AI
- * guess, then the bank's own category. Only "sure" groups go into Accept all.
+ * The AI sees every signal for a merchant at once (amounts, the bank's category,
+ * the person's earlier pick) and may split a merchant by amount, so a gas station
+ * can be gas over $15 and snacks under. A group is "sure", and goes into Accept
+ * all, when the AI agrees with the person's earlier pick, or is confident and the
+ * person never picked. Before the AI answers, the person's earlier pick stands.
  */
 
 import { normalizeMerchantKey, type MerchantChoice } from '@/services/merchant-memory';
@@ -17,28 +20,40 @@ export type ReviewRow = {
   subcategory: string | null;
 };
 
+export type AiGuessPart = MerchantChoice & { confidence: 'high' | 'low' };
+
 export type AiGuess = {
-  category: string;
-  subcategory: string | null;
-  confidence: 'high' | 'low';
+  splitAt: number | null;
+  over: AiGuessPart;
+  under: AiGuessPart | null;
 };
 
-export type SuggestionSource = 'you' | 'ai' | 'bank';
-
 export type GroupSuggestion = MerchantChoice & {
-  source: SuggestionSource;
   /** True when Accept all may apply it without a look. */
   sure: boolean;
 };
 
 export type ReviewGroup = {
   key: string;
+  /** The key of the whole merchant, shared by both halves of a split. */
+  merchantKey: string;
   /** The name the bank uses most for this merchant. */
   merchant: string;
+  /** "$15 and up" or "under $15" when the merchant is split by amount. */
+  band: string | null;
   ids: string[];
   total: number;
   latestDate: string;
   suggestion: GroupSuggestion | null;
+};
+
+/** One merchant to send to the AI, with every signal the phone has. */
+export type MerchantToAsk = {
+  key: string;
+  merchant: string;
+  amounts: number[];
+  bankCategory: string | null;
+  yourPick: string | null;
 };
 
 export type ReviewGroupInput = {
@@ -48,6 +63,9 @@ export type ReviewGroupInput = {
   /** False for a category or subcategory that is not in the budget any more. */
   isKnownCategory: (category: string, subcategory: string | null) => boolean;
 };
+
+const MAX_ASK = 60;
+const MAX_AMOUNTS = 25;
 
 /** Money sent to people or taken as cash can be anything, so each row is asked alone. */
 const ONE_AT_A_TIME = /\b(venmo|zelle|cash ?app|square cash|paypal|apple cash|atm|cash withdrawal|withdrawal|check \d*|cheque)\b/i;
@@ -62,27 +80,35 @@ export function needsOneAtATime(item: string) {
   return ONE_AT_A_TIME.test(item) || normalizeMerchantKey(item) === '';
 }
 
-function pickSuggestion(merchant: string, key: string, rows: ReviewRow[], input: ReviewGroupInput) {
-  const mine = input.remembered(merchant);
-  if (mine && input.isKnownCategory(mine.category, mine.subcategory)) {
-    return { ...mine, source: 'you', sure: true } satisfies GroupSuggestion;
-  }
-  const guess = input.aiGuesses[key];
-  if (guess && input.isKnownCategory(guess.category, guess.subcategory)) {
+export function choiceLabel(choice: MerchantChoice) {
+  return choice.subcategory ? `${choice.category} › ${choice.subcategory}` : choice.category;
+}
+
+function sameChoice(a: MerchantChoice, b: MerchantChoice) {
+  return a.category === b.category && (a.subcategory ?? null) === (b.subcategory ?? null);
+}
+
+function suggest(
+  part: AiGuessPart | null,
+  mine: MerchantChoice | null,
+  bank: MerchantChoice | null,
+  input: ReviewGroupInput
+): GroupSuggestion | null {
+  const known = (choice: MerchantChoice | null) =>
+    choice != null && input.isKnownCategory(choice.category, choice.subcategory) ? choice : null;
+  const ai = known(part);
+  const yours = known(mine);
+  if (ai) {
+    const agrees = yours != null && sameChoice(ai, yours);
     return {
-      category: guess.category,
-      subcategory: guess.subcategory,
-      source: 'ai',
-      sure: guess.confidence === 'high',
-    } satisfies GroupSuggestion;
+      category: ai.category,
+      subcategory: ai.subcategory,
+      sure: agrees || (yours == null && part?.confidence === 'high'),
+    };
   }
-  const bank = rows.find(
-    (row) => row.category && row.category !== 'Uncategorized' && input.isKnownCategory(row.category, row.subcategory)
-  );
-  if (bank) {
-    return { category: bank.category, subcategory: bank.subcategory, source: 'bank', sure: false } satisfies GroupSuggestion;
-  }
-  return null;
+  if (yours) return { ...yours, sure: true };
+  const fromBank = known(bank);
+  return fromBank ? { ...fromBank, sure: false } : null;
 }
 
 function mostUsedName(rows: ReviewRow[]) {
@@ -92,6 +118,31 @@ function mostUsedName(rows: ReviewRow[]) {
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
   return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)[0]?.[0] ?? '';
+}
+
+function bankChoice(rows: ReviewRow[]): MerchantChoice | null {
+  const row = rows.find((candidate) => candidate.category && candidate.category !== 'Uncategorized');
+  return row ? { category: row.category, subcategory: row.subcategory } : null;
+}
+
+function makeGroup(
+  key: string,
+  merchantKey: string,
+  merchant: string,
+  band: string | null,
+  rows: ReviewRow[],
+  suggestion: GroupSuggestion | null
+): ReviewGroup {
+  return {
+    key,
+    merchantKey,
+    merchant,
+    band,
+    ids: rows.map((row) => row.id),
+    total: Math.round(rows.reduce((sum, row) => sum + Math.abs(row.moneyOut || 0), 0) * 100) / 100,
+    latestDate: rows.reduce((latest, row) => (row.date > latest ? row.date : latest), ''),
+    suggestion,
+  };
 }
 
 export function buildReviewGroups(rows: ReviewRow[], input: ReviewGroupInput) {
@@ -109,30 +160,51 @@ export function buildReviewGroups(rows: ReviewRow[], input: ReviewGroupInput) {
   }
 
   const groups: ReviewGroup[] = [];
+  const toAsk: (MerchantToAsk & { count: number })[] = [];
   for (const [key, list] of byKey) {
     const merchant = mostUsedName(list);
-    groups.push({
-      key,
-      merchant,
-      ids: list.map((row) => row.id),
-      total: Math.round(list.reduce((sum, row) => sum + Math.abs(row.moneyOut || 0), 0) * 100) / 100,
-      latestDate: list.reduce((latest, row) => (row.date > latest ? row.date : latest), ''),
-      suggestion: pickSuggestion(merchant, key, list, input),
-    });
+    const mine = input.remembered(merchant);
+    const bank = bankChoice(list);
+    const guess = input.aiGuesses[key];
+
+    if (!guess) {
+      toAsk.push({
+        key,
+        merchant,
+        count: list.length,
+        amounts: list.slice(0, MAX_AMOUNTS).map((row) => Math.round(Math.abs(row.moneyOut || 0))),
+        bankCategory: bank ? choiceLabel(bank) : null,
+        yourPick: mine ? choiceLabel(mine) : null,
+      });
+    }
+
+    if (guess?.splitAt != null && guess.under) {
+      const cut = guess.splitAt;
+      const over = list.filter((row) => Math.abs(row.moneyOut || 0) >= cut);
+      const under = list.filter((row) => Math.abs(row.moneyOut || 0) < cut);
+      if (over.length > 0 && under.length > 0) {
+        groups.push(
+          makeGroup(`${key}|over`, key, merchant, `$${cut} and up`, over, suggest(guess.over, mine, bank, input)),
+          makeGroup(`${key}|under`, key, merchant, `under $${cut}`, under, suggest(guess.under, mine, bank, input))
+        );
+        continue;
+      }
+      const part = over.length > 0 ? guess.over : guess.under;
+      groups.push(makeGroup(key, key, merchant, null, list, suggest(part, mine, bank, input)));
+      continue;
+    }
+    groups.push(makeGroup(key, key, merchant, null, list, suggest(guess?.over ?? null, mine, bank, input)));
   }
+
   groups.sort((a, b) => b.ids.length - a.ids.length || b.total - a.total || a.merchant.localeCompare(b.merchant));
-  return { groups, oneAtATime };
+  const ask = toAsk
+    .sort((a, b) => b.count - a.count)
+    .slice(0, MAX_ASK)
+    .map(({ count: _count, ...entry }) => entry);
+  return { groups, oneAtATime, toAsk: ask };
 }
 
 /** Groups Accept all may apply: every sure one. */
 export function sureGroups(groups: ReviewGroup[]) {
   return groups.filter((group) => group.suggestion?.sure);
-}
-
-/** Merchant names worth asking the AI about: no choice of the person's and no saved guess. */
-export function merchantsToAsk(groups: ReviewGroup[], limit = 60) {
-  return groups
-    .filter((group) => !group.suggestion || group.suggestion.source === 'bank')
-    .slice(0, limit)
-    .map((group) => ({ key: group.key, merchant: group.merchant }));
 }

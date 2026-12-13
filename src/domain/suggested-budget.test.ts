@@ -1,4 +1,10 @@
-import { applySuggestedPlan, monthlyFromFrequency, readRecurringStreams, suggestBudget } from '@/domain/suggested-budget';
+import {
+  applySuggestedPlan,
+  monthlyFromFrequency,
+  readRecurringStreams,
+  rememberAutoPlan,
+  suggestBudget,
+} from '@/domain/suggested-budget';
 
 const now = new Date('2026-04-10T12:00:00Z');
 
@@ -135,5 +141,33 @@ describe('suggested budget', () => {
     expect(merged.find((line) => line.id === 'Housing::Rent')?.amount).toBe(1500);
     expect(merged.find((line) => line.id === 'Food and dining::Groceries')?.amount).toBe(450);
     expect(merged.find((line) => line.id === 'Entertainment::Streaming')?.amount).toBe(16);
+  });
+
+  test('an edited amount stays edited on the next draft', () => {
+    const current = [
+      { id: 'Housing::Rent', amount: 1500 },
+      { id: 'Food and dining::Groceries', amount: 400 },
+    ];
+    const previousAuto = [
+      { id: 'Housing::Rent', amount: 1400 },
+      { id: 'Food and dining::Groceries', amount: 400 },
+    ];
+    const next = [
+      { id: 'Housing::Rent', amount: 1600 },
+      { id: 'Food and dining::Groceries', amount: 450 },
+    ];
+    const drafted = applySuggestedPlan(current, next, previousAuto, { addLines: false });
+    const remembered = rememberAutoPlan(drafted, next, previousAuto);
+    expect(remembered).toEqual([
+      { id: 'Housing::Rent', amount: 1400 },
+      { id: 'Food and dining::Groceries', amount: 450 },
+    ]);
+    const later = [
+      { id: 'Housing::Rent', amount: 1700 },
+      { id: 'Food and dining::Groceries', amount: 500 },
+    ];
+    const again = applySuggestedPlan(drafted, later, remembered, { addLines: false });
+    expect(again.find((line) => line.id === 'Housing::Rent')?.amount).toBe(1500);
+    expect(again.find((line) => line.id === 'Food and dining::Groceries')?.amount).toBe(500);
   });
 });

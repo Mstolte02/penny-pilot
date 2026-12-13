@@ -39,8 +39,44 @@ export function isAllowedAuthRedirect(url: string) {
 /** Read `code` and provider errors from a custom-scheme or https callback. */
 export function readAuthRedirect(url: string) {
   const query = url.includes('?') ? url.slice(url.indexOf('?') + 1).split('#')[0] : '';
-  const params = new URLSearchParams(query);
+  const params = queryParams(query);
   const error =
     params.get('errorDescription') || params.get('error_description') || params.get('error');
   return { code: params.get('code'), error };
+}
+
+/**
+ * Hermes URLSearchParams is not the failure we hit today, but a missing global throws
+ * the same "Property doesn't exist" error as `crypto`. Parse the query by hand if it does.
+ */
+function queryParams(query: string): { get(name: string): string | null } {
+  try {
+    if (typeof URLSearchParams === 'function') return new URLSearchParams(query);
+  } catch {
+    // Fall through to the manual parser.
+  }
+  return { get: (name) => manualQueryParam(query, name) };
+}
+
+function manualQueryParam(query: string, name: string): string | null {
+  if (!query) return null;
+  for (const part of query.split('&')) {
+    if (!part) continue;
+    const separator = part.indexOf('=');
+    const rawKey = separator === -1 ? part : part.slice(0, separator);
+    const rawValue = separator === -1 ? '' : part.slice(separator + 1);
+    let key: string;
+    try {
+      key = decodeURIComponent(rawKey.replace(/\+/g, ' '));
+    } catch {
+      continue;
+    }
+    if (key !== name) continue;
+    try {
+      return decodeURIComponent(rawValue.replace(/\+/g, ' '));
+    } catch {
+      return rawValue;
+    }
+  }
+  return null;
 }

@@ -26,8 +26,30 @@ describe('Nhost OAuth redirect', () => {
       code: 'abc123',
       error: null,
     });
+    expect(readAuthRedirect('pennypilot://auth/callback?code=abc%2B1#ignored')).toEqual({
+      code: 'abc+1',
+      error: null,
+    });
     expect(
       readAuthRedirect('pennypilot://auth/callback?error=redirectTo-not-allowed&errorDescription=nope')
     ).toEqual({ code: null, error: 'nope' });
+  });
+
+  test('still reads the code when URLSearchParams throws', () => {
+    const original = globalThis.URLSearchParams;
+    globalThis.URLSearchParams = function BrokenURLSearchParams() {
+      throw new Error('Property "URLSearchParams" doesn\'t exist');
+    } as unknown as typeof URLSearchParams;
+    try {
+      expect(readAuthRedirect('pennypilot://auth/callback?code=abc%2B1&state=s')).toEqual({
+        code: 'abc+1',
+        error: null,
+      });
+      expect(
+        readAuthRedirect('pennypilot://auth/callback?error=access_denied&error_description=nope')
+      ).toEqual({ code: null, error: 'nope' });
+    } finally {
+      globalThis.URLSearchParams = original;
+    }
   });
 });

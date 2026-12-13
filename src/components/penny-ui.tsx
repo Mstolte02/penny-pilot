@@ -22,10 +22,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { FlightBagMenu } from '@/components/flight-bag-menu';
 import { Scene, SceneWash, Stub, Strap } from '@/components/flight-deck';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Radius, Spacing } from '@/constants/theme';
+import type { HangarToolId } from '@/domain/hangar-tools';
+import { useHangarTiles } from '@/hooks/use-hangar-tiles';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { useTheme } from '@/hooks/use-theme';
 
@@ -89,17 +92,33 @@ function MascotDoor({ children }: PropsWithChildren) {
   );
 }
 
-/** Opens the Hangar toolbox. Inactive tools stay dimmed there, not locked. */
+/** Opens the flight bag: the tools that are on, the tools to add, and settings. */
 export function MenuButton() {
   const router = useRouter();
   const theme = useTheme();
+  const [open, setOpen] = useState(false);
+  const { tiles, reload } = useHangarTiles();
+
+  // A tool that is on opens where it lives. One that is off, or one whose settings
+  // are a form (retirement, debt), opens its short setup on the Hangar screen.
+  const openTool = (id: HangarToolId) => {
+    const on = tiles.some((tile) => tile.id === id && tile.state === 'active');
+    if (on && (id === 'goals' || id === 'styles')) router.push({ pathname: '/budget', params: { tool: id } });
+    else if (on && id === 'net-worth') router.push('/logbook');
+    else if (on && id === 'extra-dollar') router.push({ pathname: '/afford', params: { mode: 'extra' } });
+    else router.push({ pathname: '/hangar', params: { tool: id } });
+  };
 
   return (
+    <>
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel="Hangar"
+      accessibilityLabel="Menu"
       hitSlop={8}
-      onPress={() => router.push('/hangar')}
+      onPress={() => {
+        reload();
+        setOpen(true);
+      }}
       style={({ pressed }) => [
         styles.settingsButton,
         {
@@ -111,6 +130,17 @@ export function MenuButton() {
       ]}>
       <Ionicons name="menu" size={20} color={theme.navy} />
     </Pressable>
+    <FlightBagMenu
+      visible={open}
+      onClose={() => setOpen(false)}
+      tiles={tiles}
+      onOpenTool={openTool}
+      links={[
+        { id: 'settings', label: 'Settings and account', icon: 'settings-outline', onPress: () => router.push('/auth') },
+        { id: 'setup', label: 'Run setup again', icon: 'refresh-outline', onPress: () => router.push('/setup') },
+      ]}
+    />
+    </>
   );
 }
 

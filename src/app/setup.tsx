@@ -579,7 +579,7 @@ export default function SetupScreen() {
                   </ThemedText>
                 ) : (
                   bills.map((bill) => (
-                    <View key={bill.name} style={styles.billRow}>
+                    <View key={bill.ids.join('|') || bill.name} style={styles.billRow}>
                       <ThemedText type="small">{bill.name}</ThemedText>
                       <ThemedText type="smallBold">{formatMoney(bill.amount)}</ThemedText>
                     </View>

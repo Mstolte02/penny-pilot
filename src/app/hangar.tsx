@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useRouter } from 'expo-router';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { Card, PANEL_BOTTOM_INSET, PillButton, Screen } from '@/components/penny-ui';
@@ -9,6 +9,7 @@ import { BUDGET_STYLE_KEY } from '@/constants/penny-voice';
 import { Radius, Spacing } from '@/constants/theme';
 import type { BudgetStyle } from '@/domain/finance';
 import {
+  HANGAR_TOOLS,
   HANGAR_TOOLS_KEY,
   hangarTiles,
   hangarXp,
@@ -39,6 +40,7 @@ function parseEnabled(value: string | null): EnabledMap {
 export default function HangarScreen() {
   const theme = useTheme();
   const router = useRouter();
+  const params = useLocalSearchParams<{ tool?: string }>();
   const { planLines, setPlanLines, goals, setGoals, lifeProfile, setLifeProfile, bankAccounts } = useFinance();
   const [enabled, setEnabled] = useState<EnabledMap>({});
   const [tool, setTool] = useState<HangarToolId | null>(null);
@@ -120,6 +122,17 @@ export default function HangarScreen() {
     }
     setTool(id);
   };
+
+  // The flight bag menu links here with ?tool=<id> to open that tool's setup.
+  const openedFromLink = useRef<string | null>(null);
+  useEffect(() => {
+    const requested = HANGAR_TOOLS.find((item) => item.id === params.tool && item.availability === 'available');
+    if (!requested || openedFromLink.current === requested.id) return;
+    openedFromLink.current = requested.id;
+    openTool(requested.id);
+    // openTool reads the latest plan; it only needs to run when the link changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.tool]);
 
   const turnOnRetirement = () => {
     const ageNumber = Number(age);

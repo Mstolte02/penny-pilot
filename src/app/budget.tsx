@@ -15,6 +15,7 @@ import {
 
 import { buildCategoryOptions, categoryPatch, CategoryEditSheet } from '@/components/category-edit-sheet';
 import { CategoryDetailSheet } from '@/components/category-detail-sheet';
+import { MonthOverview } from '@/components/month-overview';
 import { ChartValueTable, ExpandableChart } from '@/components/chart-expander';
 import { DebtLineFields } from '@/components/debt-line-fields';
 import {
@@ -173,6 +174,7 @@ export default function PlanScreen() {
   const categoryOptions = useMemo(() => buildCategoryOptions(lines, transactions), [lines, transactions]);
   const [active, setActive] = useState(params.tool === 'goals' ? 'goals' : 'budget');
   const [editing, setEditing] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [openSection, setOpenSection] = useState<string | null>(null);
   const [moveMode, setMoveMode] = useState(false);
   const [moveFrom, setMoveFrom] = useState<string | null>(null);
@@ -554,6 +556,7 @@ export default function PlanScreen() {
   const showGoals = params.tool === 'goals';
   const showRetirement = params.tool === 'retirement';
   const showStyles = params.tool === 'styles';
+  const calm = !editing && !moveMode;
 
   return (
     <Screen
@@ -597,42 +600,78 @@ export default function PlanScreen() {
             </Card>
           ) : null}
 
-          <Card>
-            <ThemedText type="smallBold">This month</ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              In {formatMoney(monthIn)} · Out {formatMoney(monthOut)} · Left {formatMoney(monthIn - monthOut)}
-            </ThemedText>
-          </Card>
-
           <View style={styles.topRow}>
-            <ThemedText type="smallBold">Plan vs spending</ThemedText>
-            <PillButton tone={editing ? 'primary' : 'quiet'} onPress={() => setEditing((value) => !value)}>
-              {editing ? 'Done' : 'Edit'}
-            </PillButton>
-          </View>
-          {editing ? (
-            <View style={styles.editRow}>
+            <ThemedText type="smallBold">
+              {calm ? 'This month' : moveMode ? 'Moving money' : 'Editing the plan'}
+            </ThemedText>
+            {calm ? (
+              <PillButton tone="quiet" onPress={() => setMenuOpen((value) => !value)}>
+                {menuOpen ? 'Close ▴' : 'Edit plan ▾'}
+              </PillButton>
+            ) : (
               <PillButton
-                  tone={moveMode ? 'primary' : 'quiet'}
+                tone="primary"
+                onPress={() => {
+                  setEditing(false);
+                  setMoveMode(false);
+                  setMoveFrom(null);
+                  setMoveTo(null);
+                }}>
+                Done
+              </PillButton>
+            )}
+          </View>
+          {calm && menuOpen ? (
+            <View style={[styles.planMenu, { backgroundColor: theme.backgroundElement, borderColor: theme.borderStrong }]}>
+              {[
+                { label: 'Change amounts', onPress: () => setEditing(true) },
+                {
+                  label: 'Move money',
+                  onPress: () => {
+                    setEditing(true);
+                    setMoveMode(true);
+                  },
+                },
+                { label: 'Add a category', onPress: () => openCategoryEditor() },
+                { label: 'Add a charge by hand', onPress: () => router.push({ pathname: '/transactions', params: { add: '1' } }) },
+                { label: 'Budget style', onPress: () => router.setParams({ tool: 'styles' }) },
+                { label: 'Goals', onPress: () => router.setParams({ tool: 'goals' }) },
+                { label: 'Retirement', onPress: () => router.setParams({ tool: 'retirement' }) },
+              ].map((item, index) => (
+                <Pressable
+                  key={item.label}
+                  accessibilityRole="button"
                   onPress={() => {
-                    setMoveMode((value) => !value);
-                    setMoveFrom(null);
-                    setMoveTo(null);
-                  }}>
-                  {moveMode ? 'Done moving' : 'Move money'}
-                </PillButton>
-                <PillButton onPress={() => router.push({ pathname: '/transactions', params: { add: '1' } })}>
-                  Add by hand
-                </PillButton>
+                    setMenuOpen(false);
+                    item.onPress();
+                  }}
+                  style={({ pressed }) => [
+                    styles.planMenuItem,
+                    index > 0 && { borderTopColor: theme.border, borderTopWidth: 1 },
+                    pressed && { opacity: 0.6 },
+                  ]}>
+                  <ThemedText type="small">{item.label}</ThemedText>
+                </Pressable>
+              ))}
             </View>
           ) : null}
-
-          <ThemedText type="small" themeColor="textSecondary">
-            {formatMoney(totalCapacity)} planned monthly
-            {monthlyIncome > 0
-              ? ` · ${formatMoney(Math.max(0, savingsTarget))} unassigned from average income`
-              : ''}
-          </ThemedText>
+          {calm ? (
+            <MonthOverview
+              sections={sections}
+              transactions={transactions}
+              month={thisMonth}
+              monthIn={monthIn}
+              monthOut={monthOut}
+              onOpenCharges={setDetailSection}
+            />
+          ) : (
+            <ThemedText type="small" themeColor="textSecondary">
+              {formatMoney(totalCapacity)} planned monthly
+              {monthlyIncome > 0
+                ? ` · ${formatMoney(Math.max(0, savingsTarget))} unassigned from average income`
+                : ''}
+            </ThemedText>
+          )}
 
           {showRetirement ? (
             <>
@@ -746,7 +785,7 @@ export default function PlanScreen() {
             </Card>
           ) : null}
 
-          {budgetStyle !== 'guided-flexible' ? (
+          {!calm && budgetStyle !== 'guided-flexible' ? (
             <StyledBudgetLayout
               styleValue={budgetStyle}
               sections={sections}
@@ -756,7 +795,7 @@ export default function PlanScreen() {
             />
           ) : null}
 
-          {budgetStyle === 'guided-flexible' ? sections.map((section, sectionIndex) => {
+          {!calm && budgetStyle === 'guided-flexible' ? sections.map((section, sectionIndex) => {
             const selected = moveMode && (moveFrom === section.title || moveTo === section.title);
             const sectionColor = colorForCategory(section.title, sectionIndex);
             const spentFraction =
@@ -941,15 +980,18 @@ export default function PlanScreen() {
             );
           }) : null}
 
-          <PillButton tone="primary" onPress={() => openCategoryEditor()}>
-            + Add category
-          </PillButton>
-
-          <SpeechBubble expression={overCommitted ? 'concerned' : 'default'}>
-            {moveMode
-              ? 'What you move stays moved. Balancing the plan is up to you.'
-              : 'Tap a category to edit, rename, or delete its lines. Set them up however you like.'}
-          </SpeechBubble>
+          {!calm ? (
+            <>
+              <PillButton tone="primary" onPress={() => openCategoryEditor()}>
+                + Add category
+              </PillButton>
+              <SpeechBubble expression={overCommitted ? 'concerned' : 'default'}>
+                {moveMode
+                  ? 'What you move stays moved. Balancing the plan is up to you.'
+                  : 'Tap a category to edit, rename, or delete its lines. Set them up however you like.'}
+              </SpeechBubble>
+            </>
+          ) : null}
         </ScrollView>
       ) : (
         <ScrollView
@@ -1312,6 +1354,14 @@ const styles = StyleSheet.create({
   },
   readLineName: {
     flex: 1,
+  },
+  planMenu: {
+    borderWidth: 1,
+    borderRadius: Radius.card,
+  },
+  planMenuItem: {
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
   },
   editRow: {
     flexDirection: 'row',

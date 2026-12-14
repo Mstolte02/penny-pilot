@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import { StyleSheet, TextInput, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { DebtLineFields } from '@/components/debt-line-fields';
 import { DueDayField } from '@/components/due-day-field';
@@ -51,6 +52,8 @@ export function StyledBudgetLayout({
   onUpdateLine: (id: string, patch: Partial<PlanLine>) => void;
 }) {
   const theme = useTheme();
+  const [openRows, setOpenRows] = useState<Record<string, boolean>>({});
+  const toggleRow = (label: string) => setOpenRows((current) => ({ ...current, [label]: !current[label] }));
   const needs = sections.filter((section) => budgetBucket(section.title) === 'needs');
   const wants = sections.filter((section) => budgetBucket(section.title) === 'wants');
   const savings = sections.filter((section) => budgetBucket(section.title) === 'savings');
@@ -94,7 +97,11 @@ export function StyledBudgetLayout({
           return (
             <FadeInUp key={row.label} delay={rowIndex * 70}>
               <Card style={styles.ruleCard}>
-                <View style={styles.styleLayoutHead}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: !!openRows[row.label] }}
+                  onPress={() => toggleRow(row.label)}
+                  style={styles.styleLayoutHead}>
                   <Medal icon={row.icon} color={row.color} size={40} />
                   <View style={styles.styleLayoutCopy}>
                     <View style={styles.ruleTitleRow}>
@@ -111,7 +118,12 @@ export function StyledBudgetLayout({
                       {row.blurb}
                     </ThemedText>
                   </View>
-                </View>
+                  <Ionicons
+                    name={openRows[row.label] ? 'chevron-up' : 'chevron-down'}
+                    size={20}
+                    color={theme.textSecondary}
+                  />
+                </Pressable>
                 <View style={styles.ruleAmountRow}>
                   <ThemedText type="money" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
                     {formatMoney(planned)}
@@ -124,6 +136,7 @@ export function StyledBudgetLayout({
                   </ThemedText>
                 </View>
                 <ProgressBar value={target > 0 ? planned / target : 0} color={over ? theme.warning : row.color} />
+                {openRows[row.label] ? (
                 <View style={styles.styleLineList}>
                   {row.sections.flatMap((section) =>
                     section.lines.map((line) => (
@@ -137,6 +150,7 @@ export function StyledBudgetLayout({
                     ))
                   )}
                 </View>
+                ) : null}
               </Card>
             </FadeInUp>
           );

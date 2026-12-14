@@ -191,7 +191,7 @@ export default function TodayScreen() {
         .filter((row) => row.type === 'expense' && row.category === name && row.date.slice(0, 7) === view.safe.month)
         .reduce((sum, row) => sum + row.moneyOut, 0);
       const share = spent / cap;
-      if (!best || share > best.share) best = { name, share };
+      if (!best || share > best.share) best = { name: name.split(' &')[0].trim(), share };
     }
     return best;
   })();

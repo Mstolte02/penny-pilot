@@ -39,6 +39,8 @@ import type {
 import { BankSyncCard } from '@/components/bank-sync-card';
 import { BatchReviewModal, type FiledSnapshot } from '@/components/batch-review';
 import { BillsBoard } from '@/components/bills-board';
+import { ChargeHistorySheet, type ChargeHistory } from '@/components/charge-history-sheet';
+import { groupKey } from '@/domain/review-groups';
 import { detectSubscriptions } from '@/domain/subscriptions';
 import { buildCategoryOptions, categoryPatch, CategoryEditSheet } from '@/components/category-edit-sheet';
 import { FadeInUp } from '@/components/penny-motion';
@@ -250,6 +252,30 @@ export default function TransactionsScreen() {
   const visibleSubscriptions = showHistoricalSubscriptions ? historicalSubscriptions : activeSubscriptions;
   const monthlyBurn = activeSubscriptions.reduce((sum, subscription) => sum + subscription.monthly, 0);
   const [showAllSubscriptions, setShowAllSubscriptions] = useState(false);
+  const [history, setHistory] = useState<ChargeHistory | null>(null);
+  const openBillHistory = (name: string) => {
+    const line = planLines.find((candidate) => candidate.type === 'fixed' && candidate.name === name);
+    const rows = storeTransactions.filter(
+      (row) =>
+        row.source !== 'sample' &&
+        row.type === 'expense' &&
+        (row.item === name || (line != null && lineMatchesTransaction(row, line)))
+    );
+    setHistory({ title: name, subtitle: line ? `Bill · ${formatMoney(line.amount)} planned a month` : 'Bill', rows });
+  };
+  const openSubscriptionHistory = (id: string) => {
+    const subscription = subscriptions.find((candidate) => candidate.id === id);
+    const rows = storeTransactions.filter(
+      (row) => row.source !== 'sample' && row.type === 'expense' && groupKey(row.item) === id
+    );
+    setHistory({
+      title: subscription?.name ?? id,
+      subtitle: subscription
+        ? `Subscription · ${subscription.cycle} · ${formatMoney(subscription.amount)} each`
+        : 'Subscription',
+      rows,
+    });
+  };
   // Only subscriptions that need a look show on the Bills board; the rest sit behind See all.
   const subscriptionFlags = activeSubscriptions
     .filter((subscription) => cancelFlags[subscription.id] || subscription.priceRise || !subscription.inBudget)
@@ -873,7 +899,8 @@ export default function TransactionsScreen() {
             flags={subscriptionFlags}
             showAllSubscriptions={showAllSubscriptions}
             onToggleAllSubscriptions={() => setShowAllSubscriptions((value) => !value)}
-            onOpenFlag={() => setShowAllSubscriptions(true)}
+            onOpenFlag={openSubscriptionHistory}
+            onOpenBill={openBillHistory}
           />
           {showAllSubscriptions ? (
           <>
@@ -911,9 +938,14 @@ export default function TransactionsScreen() {
               <Card key={subscription.id} style={styles.subscriptionCard}>
                 <View style={styles.subscriptionTop}>
                   <View style={styles.subscriptionCopy}>
-                    <ThemedText type="smallBold" numberOfLines={1}>
-                      {subscription.name}
-                    </ThemedText>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityHint="Shows past charges"
+                      onPress={() => openSubscriptionHistory(subscription.id)}>
+                      <ThemedText type="smallBold" numberOfLines={1} style={{ color: theme.primary }}>
+                        {subscription.name} ›
+                      </ThemedText>
+                    </Pressable>
                     <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
                       {subscription.category}
                       {subscription.subcategory ? ` · ${subscription.subcategory}` : ''}
@@ -989,6 +1021,7 @@ export default function TransactionsScreen() {
         }}
         onError={setError}
       />
+      <ChargeHistorySheet history={history} onClose={() => setHistory(null)} />
       <CategoryEditSheet
         transaction={categoryEditFor}
         transactions={storeTransactions}

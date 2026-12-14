@@ -50,6 +50,7 @@ export function BillsBoard({
   showAllSubscriptions,
   onToggleAllSubscriptions,
   onOpenFlag,
+  onOpenBill,
 }: {
   lines: BillLine[];
   transactions: BillTransaction[];
@@ -61,6 +62,8 @@ export function BillsBoard({
   showAllSubscriptions: boolean;
   onToggleAllSubscriptions: () => void;
   onOpenFlag: (id: string) => void;
+  /** Opens the past charges for a bill. */
+  onOpenBill: (name: string) => void;
 }) {
   const theme = useTheme();
   const now = new Date();
@@ -93,9 +96,16 @@ export function BillsBoard({
   const billRow = (bill: MonthBill) => {
     const on = !!reminders[bill.name];
     return (
-      <View
+      <Pressable
         key={`${bill.name}-${bill.dueDay ?? 'x'}`}
-        style={[styles.row, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
+        accessibilityRole="button"
+        accessibilityHint="Shows past charges"
+        onPress={() => onOpenBill(bill.name)}
+        style={({ pressed }) => [
+          styles.row,
+          { backgroundColor: theme.backgroundElement, borderColor: theme.border },
+          pressed && { opacity: 0.75 },
+        ]}>
         <View style={[styles.icon, { backgroundColor: theme.backgroundSelected }]}>
           <Ionicons name={iconFor(bill)} size={18} color={theme.leather} />
         </View>
@@ -124,7 +134,7 @@ export function BillsBoard({
             </Pressable>
           ) : null}
         </View>
-      </View>
+      </Pressable>
     );
   };
 

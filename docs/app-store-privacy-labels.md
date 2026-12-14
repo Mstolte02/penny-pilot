@@ -15,7 +15,7 @@ label must describe the app's full capability.
 
 ## Question 1: "Do you or your third-party partners collect data from this app?"
 
-**Answer: Yes.** (Sign-in identity + synced financial data go to Supabase; bank data
+**Answer: Yes.** (Sign-in identity + synced financial data go to Nhost; bank data
 flows via Plaid.)
 
 ## Question 2: Data types collected
@@ -26,8 +26,8 @@ Select exactly these:
 |---|---|---|---|
 | Contact Info | Email Address | **Yes** | From Apple/Google sign-in, stored in `profiles` |
 | Contact Info | Name | **Yes** | Display name from the OAuth provider, stored in `profiles` |
-| Financial Info | Other Financial Info | **Yes** | Transactions, balances, budgets, goals synced to Supabase; bank data via Plaid |
-| Identifiers | User ID | **Yes** | Supabase auth user ID ties synced records to the account |
+| Financial Info | Other Financial Info | **Yes** | Transactions, balances, budgets, goals synced to Nhost; bank data via Plaid |
+| Identifiers | User ID | **Yes** | Nhost auth user ID ties synced records to the account |
 | Everything else (Location, Contacts, Photos, Health & Fitness, Browsing History, Search History, Purchases*, Usage Data, Diagnostics, etc.) | — | **No** | Not collected; no analytics or crash SDK is integrated as of this writing |
 
 *"Purchases" in Apple's taxonomy means the user's purchase history collected as data — bank
@@ -60,12 +60,12 @@ hosted from `public/privacy/index.html`).
 1. The label, the privacy policy, and the actual network behavior must agree. Today they
    do; the biggest future risk is adding an SDK that phones home without updating this.
 2. Apple guideline 5.1.1(v): apps that support **account creation must support in-app
-   account deletion**. Penny Pilot currently handles deletion by email request (as stated
-   in the privacy policy), which does **not** satisfy 5.1.1(v) for App Store release —
-   an in-app "Delete account" action (delete `profiles` row + Plaid `/item/remove`) must
-   ship before public App Store release. TestFlight beta review is more lenient, but plan
-   this as a pre-launch requirement, not an optional item. Tracked in the security risk
-   register.
+   account deletion**. Penny Pilot has this: Settings → **Delete Account** calls the
+   `delete-account` function, which removes each Plaid item and then the user, and the
+   delete cascades through every table. Test it on a real build before App Store review.
 3. The Plaid data flow must be represented (it is, under Other Financial Info) even
    though Plaid is a third party — Apple's questionnaire covers "you or your third-party
    partners."
+4. AI category suggestions send merchant names, their amounts, the user's category names
+   and a few of the user's own sorting examples to Anthropic. That is Other Financial Info,
+   which the label already declares. No identity data goes to Anthropic.

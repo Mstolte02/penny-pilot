@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -175,6 +175,7 @@ export default function PlanScreen() {
   const [active, setActive] = useState(params.tool === 'goals' ? 'goals' : 'budget');
   const [editing, setEditing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const budgetScroll = useRef<ScrollView>(null);
   const [openSection, setOpenSection] = useState<string | null>(null);
   const [moveMode, setMoveMode] = useState(false);
   const [moveFrom, setMoveFrom] = useState<string | null>(null);
@@ -569,6 +570,7 @@ export default function PlanScreen() {
       onSelect={showGoals ? setActive : undefined}>
       {active === 'budget' ? (
         <ScrollView
+          ref={budgetScroll}
           style={styles.panel}
           contentContainerStyle={styles.body}
           keyboardDismissMode="interactive"
@@ -606,7 +608,7 @@ export default function PlanScreen() {
             </ThemedText>
             {calm ? (
               <PillButton tone="quiet" onPress={() => setMenuOpen((value) => !value)}>
-                {menuOpen ? 'Close ▴' : 'Edit plan ▾'}
+                Edit plan ▾
               </PillButton>
             ) : (
               <PillButton
@@ -621,8 +623,12 @@ export default function PlanScreen() {
               </PillButton>
             )}
           </View>
-          {calm && menuOpen ? (
+          <Modal visible={calm && menuOpen} transparent animationType="fade" onRequestClose={() => setMenuOpen(false)}>
+            <Pressable accessibilityLabel="Close menu" style={styles.planMenuScrim} onPress={() => setMenuOpen(false)}>
             <View style={[styles.planMenu, { backgroundColor: theme.backgroundElement, borderColor: theme.borderStrong }]}>
+              <ThemedText type="section" style={styles.planMenuTitle}>
+                Edit plan
+              </ThemedText>
               {[
                 { label: 'Change amounts', onPress: () => setEditing(true) },
                 {
@@ -644,17 +650,20 @@ export default function PlanScreen() {
                   onPress={() => {
                     setMenuOpen(false);
                     item.onPress();
+                    // Show what the choice opened instead of leaving it off screen.
+                    budgetScroll.current?.scrollTo({ y: 0, animated: true });
                   }}
                   style={({ pressed }) => [
                     styles.planMenuItem,
                     index > 0 && { borderTopColor: theme.border, borderTopWidth: 1 },
                     pressed && { opacity: 0.6 },
                   ]}>
-                  <ThemedText type="small">{item.label}</ThemedText>
+                  <ThemedText>{item.label}</ThemedText>
                 </Pressable>
               ))}
             </View>
-          ) : null}
+            </Pressable>
+          </Modal>
           {calm ? (
             <MonthOverview
               sections={sections}
@@ -1355,13 +1364,27 @@ const styles = StyleSheet.create({
   readLineName: {
     flex: 1,
   },
+  planMenuScrim: {
+    flex: 1,
+    backgroundColor: 'rgba(30, 24, 18, 0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: Spacing.four,
+  },
   planMenu: {
+    width: '100%',
+    maxWidth: 420,
     borderWidth: 1,
     borderRadius: Radius.card,
+    paddingVertical: Spacing.two,
+  },
+  planMenuTitle: {
+    paddingHorizontal: Spacing.three,
+    paddingBottom: Spacing.two,
   },
   planMenuItem: {
     paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
+    paddingVertical: Spacing.three,
   },
   editRow: {
     flexDirection: 'row',

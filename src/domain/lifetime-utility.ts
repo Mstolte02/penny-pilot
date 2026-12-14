@@ -476,6 +476,37 @@ export function unpaidFixedBills(lines: BillLine[], transactions: BillTransactio
   return { total, count };
 }
 
+export type MonthBill = {
+  name: string;
+  section: string;
+  amount: number;
+  /** Day of this month it is due, clamped to the month's length. Null when unknown. */
+  dueDay: number | null;
+  /** A matching expense already posted this month. */
+  paid: boolean;
+};
+
+/** Every fixed bill for the month of `now`, with its due day and whether it is paid. */
+export function billsForMonth(lines: BillLine[], transactions: BillTransaction[], now: Date = new Date()): MonthBill[] {
+  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  return lines
+    .filter((line) => line.type === 'fixed' && line.amount > 0 && Number.isFinite(line.amount))
+    .map((line) => {
+      const due = resolveBillDueDay(line, transactions).dueDay;
+      return {
+        name: line.name,
+        section: line.section,
+        amount: line.amount,
+        dueDay: due == null ? null : Math.min(due, lastDay),
+        paid: transactions.some(
+          (transaction) => transaction.date.slice(0, 7) === month && expenseMatchesLine(transaction, line)
+        ),
+      };
+    })
+    .sort((a, b) => (a.dueDay ?? 99) - (b.dueDay ?? 99) || a.name.localeCompare(b.name));
+}
+
 export type GoalPaceInput = {
   id: string;
   current: number;

@@ -225,17 +225,24 @@ export function isTransferRow(row: BankFeedRow) {
   );
 }
 
+/** Plaid confidence levels Penny files without asking. */
+const TRUSTED_PLAID_CONFIDENCE = new Set(['VERY_HIGH', 'HIGH']);
+
 /**
- * Phone review radar for a bank row. Matches CSV imports: an automatic expense
- * guess (or no category) waits for a confirmation. A category the person already
- * chose, including one remembered for this merchant, does not.
+ * Phone review radar for a bank row. Only real unknowns wait for a confirmation:
+ * no category, a keyword guess, or a Plaid category Plaid itself is unsure of.
+ * A Plaid category at high confidence is filed, and the person can still change it.
+ * A category the person already chose, including one remembered for this merchant,
+ * never waits.
  */
 export function bankRowNeedsReview(
   type: 'income' | 'expense' | 'transfer',
-  categorySource: CategorySource
+  categorySource: CategorySource,
+  plaidConfidence: string | null = null
 ): boolean {
   if (type !== 'expense') return false;
-  return categorySource === 'plaid' || categorySource === 'rules' || categorySource === 'none';
+  if (categorySource === 'plaid') return !TRUSTED_PLAID_CONFIDENCE.has((plaidConfidence ?? '').toUpperCase());
+  return categorySource === 'rules' || categorySource === 'none';
 }
 
 /** Money in that is real income. Money in under a spending category is a refund. */
@@ -328,7 +335,7 @@ export function buildBankTransactions(
       type,
       source: 'bank' as const,
       categorySource,
-      needsReview: bankRowNeedsReview(type, categorySource),
+      needsReview: bankRowNeedsReview(type, categorySource, row.pfcConfidence),
       pending: row.pending || undefined,
     };
   });

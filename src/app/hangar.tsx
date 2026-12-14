@@ -3,6 +3,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
+import { FlightSchool } from '@/components/flight-school';
 import { Card, PANEL_BOTTOM_INSET, PillButton, Screen } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
 import { BUDGET_STYLE_KEY } from '@/constants/penny-voice';
@@ -214,8 +215,12 @@ export default function HangarScreen() {
   };
 
   return (
-    <Screen eyebrow="Tools" title="Hangar" subtitle="Add the tools you want. Everything else stays out of the way." showMenu>
+    <Screen eyebrow="Tools" title="Hangar" subtitle="Learn the app, and add the tools you want." showMenu>
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+        <FlightSchool />
+        <ThemedText type="small" style={{ color: theme.leather }}>
+          Tools
+        </ThemedText>
         <View style={styles.grid}>
           {tiles.map((tile) => {
             const dim = tile.state !== 'active';

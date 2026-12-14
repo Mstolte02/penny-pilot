@@ -11,6 +11,10 @@ describe('Plaid synced transaction review', () => {
 
   test('a new Plaid expense guess stays on the phone radar until the person confirms it', () => {
     expect(bankRowNeedsReview('expense', 'plaid')).toBe(true);
+    expect(bankRowNeedsReview('expense', 'plaid', 'MEDIUM')).toBe(true);
+    expect(bankRowNeedsReview('expense', 'plaid', 'HIGH')).toBe(false);
+    expect(bankRowNeedsReview('expense', 'plaid', 'VERY_HIGH')).toBe(false);
+    expect(bankRowNeedsReview('expense', 'rules', 'VERY_HIGH')).toBe(true);
     expect(bankRowNeedsReview('expense', 'rules')).toBe(true);
     expect(bankRowNeedsReview('expense', 'none')).toBe(true);
     expect(bankRowNeedsReview('expense', 'user')).toBe(false);

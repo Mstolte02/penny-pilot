@@ -32,13 +32,14 @@ import {
   TransferReviewModal,
 } from '@/components/transaction-review';
 import type {
-  CategoryOption,
   CategoryWithSubcategories,
   SimilarReviewState,
   TransactionEditorDraft,
 } from '@/components/transaction-review';
 import { BankSyncCard } from '@/components/bank-sync-card';
 import { BatchReviewModal, type FiledSnapshot } from '@/components/batch-review';
+import { BillsBoard } from '@/components/bills-board';
+import { buildCategoryOptions, categoryPatch, CategoryEditSheet } from '@/components/category-edit-sheet';
 import { FadeInUp } from '@/components/penny-motion';
 import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
@@ -46,7 +47,6 @@ import { emptyStates } from '@/constants/penny-voice';
 import type { Transaction } from '@/domain/finance';
 import { PlannedExpenseModal } from '@/components/plan-editors';
 import type { PlannedExpenseDraft } from '@/components/plan-editors';
-import { formatBillDue, listUpcomingBills } from '@/domain/lifetime-utility';
 import {
   SET_ASIDE_OFF_KEY,
   mergeSetAsides,
@@ -75,44 +75,6 @@ const SEGMENTS = [
 ];
 
 const BILL_REMINDERS_KEY = 'penny:billReminders';
-
-function UpcomingBills({
-  lines,
-  transactions,
-  reminders,
-  onToggle,
-}: {
-  lines: PlanLine[];
-  transactions: StoredTransaction[];
-  reminders: Record<string, boolean>;
-  onToggle: (name: string) => void;
-}) {
-  const now = new Date();
-  const day = now.getDate();
-  const bills = listUpcomingBills(day, lines, transactions);
-  const monthLabel = now.toLocaleDateString('en-US', { month: 'short' });
-  if (bills.length === 0) return null;
-  return (
-    <Card>
-      <ThemedText type="smallBold">Due dates</ThemedText>
-      {bills.map((bill) => (
-        <View key={`${bill.name}-${bill.dueDay ?? 'x'}`} style={styles.subscriptionTop}>
-          <View style={styles.subscriptionCopy}>
-            <ThemedText type="smallBold">{bill.name}</ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              {formatMoney(bill.amount)} · {formatBillDue(bill, monthLabel)}
-            </ThemedText>
-          </View>
-          <ToggleChip
-            label={reminders[bill.name] ? 'Day before: on' : 'Tell me the day before'}
-            selected={!!reminders[bill.name]}
-            onPress={() => onToggle(bill.name)}
-          />
-        </View>
-      ))}
-    </Card>
-  );
-}
 
 function dayLabel(date: string) {
   return new Date(`${date}T12:00:00`).toLocaleDateString('en-US', {
@@ -282,28 +244,6 @@ function isLocalReviewNeeded(transaction: StoredTransaction) {
   );
 }
 
-function buildCategoryOptions(planLines: PlanLine[], transactions: StoredTransaction[]): CategoryOption[] {
-  const groups = new Map<string, Set<string>>();
-  const add = (category: string, subcategory?: string | null) => {
-    if (!category || category === 'Uncategorized') return;
-    const entry = groups.get(category) ?? new Set<string>();
-    if (subcategory) entry.add(subcategory);
-    groups.set(category, entry);
-  };
-
-  for (const line of planLines) add(line.section, line.name);
-  for (const transaction of transactions) add(transaction.category, transaction.subcategory);
-  add('Income');
-  add('Transfers', 'Transfers');
-
-  return Array.from(groups.entries())
-    .map(([category, subcategories]) => ({
-      category,
-      subcategories: Array.from(subcategories).sort((a, b) => a.localeCompare(b)),
-    }))
-    .sort((a, b) => a.category.localeCompare(b.category));
-}
-
 export default function TransactionsScreen() {
   const theme = useTheme();
   const router = useRouter();
@@ -344,6 +284,7 @@ export default function TransactionsScreen() {
   const [transferReviewQueue, setTransferReviewQueue] = useState<StoredTransaction[]>([]);
   const [localReviewOpen, setLocalReviewOpen] = useState(false);
   const [batchReviewOpen, setBatchReviewOpen] = useState(false);
+  const [categoryEditFor, setCategoryEditFor] = useState<StoredTransaction | null>(null);
   /** Set when the one-by-one review only covers the rows batch review left over. */
   const [oneAtATimeIds, setOneAtATimeIds] = useState<string[] | null>(null);
   const [similarReview, setSimilarReview] = useState<SimilarReviewState>(null);
@@ -369,6 +310,16 @@ export default function TransactionsScreen() {
   const historicalSubscriptions = subscriptions.filter((subscription) => !subscription.active);
   const visibleSubscriptions = showHistoricalSubscriptions ? historicalSubscriptions : activeSubscriptions;
   const monthlyBurn = activeSubscriptions.reduce((sum, subscription) => sum + subscription.monthly, 0);
+  const [showAllSubscriptions, setShowAllSubscriptions] = useState(false);
+  // Only subscriptions that need a look show on the Bills board; the rest sit behind See all.
+  const subscriptionFlags = activeSubscriptions
+    .filter((subscription) => cancelFlags[subscription.id] || !subscription.inBudget)
+    .map((subscription) => ({
+      id: subscription.id,
+      name: subscription.name,
+      monthly: subscription.monthly,
+      note: cancelFlags[subscription.id] ? 'You flagged this to cancel' : 'Not in your budget yet',
+    }));
   const categoryOptions = useMemo(
     () => buildCategoryOptions(planLines, storeTransactions),
     [planLines, storeTransactions]
@@ -868,10 +819,14 @@ export default function TransactionsScreen() {
                     </ThemedText>
                   </Pressable>
                   {showRecent
-                    ? userEntries.slice(0, 8).map((transaction) => (
+                    ? userEntries.slice(0, 40).map((transaction) => (
                         <Pressable
                           key={transaction.id}
-                          onPress={() => openManualEditor(transaction)}
+                          onPress={() =>
+                            transaction.source === 'bank'
+                              ? setCategoryEditFor(transaction)
+                              : openManualEditor(transaction)
+                          }
                           style={({ pressed }) => [
                             styles.manualRow,
                             { borderTopColor: theme.border, opacity: pressed ? 0.72 : 1 },
@@ -965,12 +920,20 @@ export default function TransactionsScreen() {
               Add one Penny missed
             </PillButton>
           </Card>
-          <UpcomingBills
+          <BillsBoard
             lines={planLines}
             transactions={storeTransactions}
             reminders={billReminders}
-            onToggle={toggleBillReminder}
+            onToggleReminder={toggleBillReminder}
+            subscriptionMonthly={monthlyBurn}
+            subscriptionCount={activeSubscriptions.length}
+            flags={subscriptionFlags}
+            showAllSubscriptions={showAllSubscriptions}
+            onToggleAllSubscriptions={() => setShowAllSubscriptions((value) => !value)}
+            onOpenFlag={() => setShowAllSubscriptions(true)}
           />
+          {showAllSubscriptions ? (
+          <>
           <Card style={[styles.burnCard, { borderColor: theme.primary }]}>
             <ThemedText type="small" themeColor="textSecondary">
               Subscriptions · per month and per year
@@ -1061,11 +1024,8 @@ export default function TransactionsScreen() {
               </Card>
             ))
           )}
-
-          <SpeechBubble expression="default">
-            Subscriptions you forgot about add up fast. Flag anything you don&apos;t
-            recognize.
-          </SpeechBubble>
+          </>
+          ) : null}
         </ScrollView>
       )}
 
@@ -1085,6 +1045,16 @@ export default function TransactionsScreen() {
           });
         }}
         onError={setError}
+      />
+      <CategoryEditSheet
+        transaction={categoryEditFor}
+        transactions={storeTransactions}
+        categoryOptions={categoryOptions}
+        onClose={() => setCategoryEditFor(null)}
+        onSave={(rows, choice) => {
+          for (const row of rows) updateTransaction(row.id, categoryPatch(row, choice));
+          setCategoryEditFor(null);
+        }}
       />
       <BatchReviewModal
         visible={batchReviewOpen}

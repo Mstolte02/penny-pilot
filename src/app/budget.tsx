@@ -12,6 +12,8 @@ import {
   View,
 } from 'react-native';
 
+import { buildCategoryOptions, categoryPatch, CategoryEditSheet } from '@/components/category-edit-sheet';
+import { CategoryDetailSheet } from '@/components/category-detail-sheet';
 import { ChartValueTable, ExpandableChart } from '@/components/chart-expander';
 import { DebtLineFields } from '@/components/debt-line-fields';
 import {
@@ -72,6 +74,7 @@ import {
   type GoalPlan,
   type PlanLine,
   type PlannedExpensePlan,
+  type StoredTransaction,
 } from '@/services/finance-store';
 
 const SEGMENTS = [
@@ -148,7 +151,24 @@ export default function PlanScreen() {
     setPlannedExpenses,
     lifeProfile,
     setLifeProfile,
+    updateTransaction,
   } = useFinance();
+  const [detailSection, setDetailSection] = useState<string | null>(null);
+  const [categoryEditFor, setCategoryEditFor] = useState<StoredTransaction | null>(null);
+  // iOS shows one popup at a time: the detail sheet steps aside while a category is changed.
+  const [returnToSection, setReturnToSection] = useState<string | null>(null);
+  const editFromDetail = (row: StoredTransaction) => {
+    setReturnToSection(detailSection);
+    setDetailSection(null);
+    setTimeout(() => setCategoryEditFor(row), Platform.OS === 'ios' ? 350 : 0);
+  };
+  const closeCategoryEdit = () => {
+    setCategoryEditFor(null);
+    const back = returnToSection;
+    setReturnToSection(null);
+    if (back) setTimeout(() => setDetailSection(back), Platform.OS === 'ios' ? 350 : 0);
+  };
+  const categoryOptions = useMemo(() => buildCategoryOptions(lines, transactions), [lines, transactions]);
   const [active, setActive] = useState(params.tool === 'goals' ? 'goals' : 'budget');
   const [editing, setEditing] = useState(false);
   const [openSection, setOpenSection] = useState<string | null>(null);
@@ -587,9 +607,10 @@ export default function PlanScreen() {
             <PillButton tone={editing ? 'primary' : 'quiet'} onPress={() => setEditing((value) => !value)}>
               {editing ? 'Done' : 'Edit'}
             </PillButton>
-            {editing ? (
-              <>
-                <PillButton
+          </View>
+          {editing ? (
+            <View style={styles.editRow}>
+              <PillButton
                   tone={moveMode ? 'primary' : 'quiet'}
                   onPress={() => {
                     setMoveMode((value) => !value);
@@ -601,9 +622,8 @@ export default function PlanScreen() {
                 <PillButton onPress={() => router.push({ pathname: '/transactions', params: { add: '1' } })}>
                   Add by hand
                 </PillButton>
-              </>
-            ) : null}
-          </View>
+            </View>
+          ) : null}
 
           <ThemedText type="small" themeColor="textSecondary">
             {formatMoney(totalCapacity)} planned monthly
@@ -744,7 +764,10 @@ export default function PlanScreen() {
               <FadeInUp key={section.title} delay={Math.min(sectionIndex * 45, 270)}>
               <Pressable
                 onPress={() => {
-                  if (!editing && !moveMode) return;
+                  if (!editing && !moveMode) {
+                    setDetailSection(section.title);
+                    return;
+                  }
                   if (moveMode) {
                     if (!moveFrom) setMoveFrom(section.title);
                     else if (!moveTo && section.title !== moveFrom) setMoveTo(section.title);
@@ -1214,6 +1237,22 @@ export default function PlanScreen() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+      <CategoryDetailSheet
+        section={sections.find((section) => section.title === detailSection) ?? null}
+        transactions={transactions}
+        onClose={() => setDetailSection(null)}
+        onEditTransaction={editFromDetail}
+      />
+      <CategoryEditSheet
+        transaction={categoryEditFor}
+        transactions={transactions}
+        categoryOptions={categoryOptions}
+        onClose={closeCategoryEdit}
+        onSave={(rows, choice) => {
+          for (const row of rows) updateTransaction(row.id, categoryPatch(row, choice));
+          closeCategoryEdit();
+        }}
+      />
     </Screen>
   );
 }
@@ -1225,6 +1264,11 @@ const styles = StyleSheet.create({
   body: {
     gap: Spacing.three,
     paddingBottom: PANEL_BOTTOM_INSET,
+  },
+  editRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
   },
   topRow: {
     flexDirection: 'row',

@@ -136,6 +136,7 @@ export function MenuButton() {
       tiles={tiles}
       onOpenTool={openTool}
       links={[
+        { id: 'learn', label: 'Flight school: learn Penny', icon: 'school-outline', onPress: () => router.push('/hangar') },
         { id: 'settings', label: 'Settings and account', icon: 'settings-outline', onPress: () => router.push('/auth') },
         { id: 'setup', label: 'Run setup again', icon: 'refresh-outline', onPress: () => router.push('/setup') },
       ]}

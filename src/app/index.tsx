@@ -7,10 +7,10 @@ import { PlannedExpenseModal } from '@/components/plan-editors';
 import type { PlannedExpenseDraft } from '@/components/plan-editors';
 import { Card, PANEL_BOTTOM_INSET, Screen } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
-import { Spacing } from '@/constants/theme';
+import { Radius, Spacing } from '@/constants/theme';
 import { notificationTemplates, SETUP_COMPLETE_KEY } from '@/constants/penny-voice';
 import { NOTIFICATION_ASKED_KEY } from '@/domain/reminders';
-import { formatBillDue, listUpcomingBills, nextUpcomingBill } from '@/domain/lifetime-utility';
+import { billsForMonth, formatBillDue, listUpcomingBills, nextUpcomingBill } from '@/domain/lifetime-utility';
 import {
   SET_ASIDE_OFF_KEY,
   mergeSetAsides,
@@ -166,10 +166,32 @@ export default function TodayScreen() {
 
   const today = Math.max(0, view.safe.perDay);
   const overBy = view.safe.remaining < 0 ? Math.abs(view.safe.remaining) : 0;
-  const onlyIfNeeded =
-    view.unsure > 0
-      ? `${view.unsure} ${view.unsure === 1 ? 'charge' : 'charges'} Penny isn't sure about`
-      : view.note;
+  const fuel = view.safe.flexBudget > 0 ? Math.min(1, Math.max(0, view.safe.remaining / view.safe.flexBudget)) : 0;
+  const now = new Date();
+  const todayDate = now.getDate();
+  const monthShare = todayDate / (daysInMonthOf(view.safe.month) || 30);
+  const weekBills = billsForMonth(planLines, transactions, now).filter(
+    (bill) => !bill.paid && bill.dueDay != null && bill.dueDay >= todayDate && bill.dueDay - todayDate <= 7
+  );
+  const weekday = (day: number | null) =>
+    new Date(now.getFullYear(), now.getMonth(), day ?? 1).toLocaleDateString('en-US', { weekday: 'short' });
+  // The budget section furthest through its money this month.
+  const hot = (() => {
+    const capacity = new Map<string, number>();
+    for (const line of planLines) {
+      if (line.type !== 'flexible' || !(line.amount > 0)) continue;
+      capacity.set(line.section, (capacity.get(line.section) ?? 0) + line.amount);
+    }
+    let best: { name: string; share: number } | null = null;
+    for (const [name, cap] of capacity) {
+      const spent = transactions
+        .filter((row) => row.type === 'expense' && row.category === name && row.date.slice(0, 7) === view.safe.month)
+        .reduce((sum, row) => sum + row.moneyOut, 0);
+      const share = spent / cap;
+      if (!best || share > best.share) best = { name, share };
+    }
+    return best;
+  })();
 
   const toggleReminder = (name: string) => {
     setReminders((current) => {
@@ -234,55 +256,142 @@ export default function TodayScreen() {
             </Pressable>
           </Card>
         ) : null}
-        <View style={styles.hero}>
-          <ThemedText type="small" themeColor="textSecondary" style={styles.center}>
+        <View style={[styles.hero, { backgroundColor: theme.navy }]}>
+          <ThemedText type="small" style={{ color: theme.stitch }}>
             Safe to spend today
           </ThemedText>
-          <ThemedText type="hero" style={[styles.amount, { color: overBy > 0 ? theme.danger : theme.text }]}>
+          <ThemedText type="hero" style={[styles.amount, { color: overBy > 0 ? '#F2A38F' : '#F3EBDD' }]}>
             {formatMoney(today)}
           </ThemedText>
-          <ThemedText type="small" themeColor="textSecondary" style={styles.center}>
-            After bills and what you&apos;ve already spent. {view.safe.daysLeft}{' '}
-            {view.safe.daysLeft === 1 ? 'day' : 'days'} left in {view.monthName}.
+          <View style={styles.gaugeTrack}>
+            <View
+              style={[
+                styles.gaugeFill,
+                { width: `${Math.round(fuel * 100)}%`, backgroundColor: overBy > 0 ? theme.danger : theme.brass },
+              ]}
+            />
+          </View>
+          <ThemedText type="small" style={styles.heroNote}>
+            {overBy > 0
+              ? `Over by ${formatMoney(overBy)} this month`
+              : `${formatMoney(Math.max(0, view.safe.remaining))} left for ${view.safe.daysLeft} ${view.safe.daysLeft === 1 ? 'day' : 'days'} · bills already counted`}
           </ThemedText>
-          {overBy > 0 ? (
-            <ThemedText type="small" style={[styles.center, { color: theme.danger }]}>
-              Over by {formatMoney(overBy)} this month
+          <View style={styles.heroActions}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push({ pathname: '/transactions', params: { add: '1' } })}
+              style={({ pressed }) => [styles.heroButton, { backgroundColor: theme.brass }, pressed && styles.pressed]}>
+              <ThemedText type="smallBold" style={{ color: theme.navy }}>
+                Log a spend
+              </ThemedText>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push('/afford')}
+              style={({ pressed }) => [styles.heroButton, styles.heroButtonQuiet, pressed && styles.pressed]}>
+              <ThemedText type="smallBold" style={{ color: '#F3EBDD' }}>
+                Can I afford…
+              </ThemedText>
+            </Pressable>
+          </View>
+        </View>
+
+        <View style={styles.instruments}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push('/budget')}
+            style={({ pressed }) => [styles.instrument, { backgroundColor: theme.backgroundElement, borderColor: theme.border }, pressed && styles.pressed]}>
+            <ThemedText type="small" themeColor="textSecondary">
+              Month left
             </ThemedText>
+            <ThemedText type="smallBold" style={styles.instrumentValue}>
+              {formatMoney(view.left)}
+            </ThemedText>
+            <ThemedText type="small" style={{ color: view.left >= 0 ? theme.success : theme.danger }}>
+              {view.left >= 0 ? 'on pace' : 'over'}
+            </ThemedText>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push('/transactions')}
+            style={({ pressed }) => [styles.instrument, { backgroundColor: theme.backgroundElement, borderColor: theme.border }, pressed && styles.pressed]}>
+            <ThemedText type="small" themeColor="textSecondary">
+              Bills · 7 days
+            </ThemedText>
+            <ThemedText type="smallBold" style={styles.instrumentValue}>
+              {formatMoney(weekBills.reduce((sum, bill) => sum + bill.amount, 0))}
+            </ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {weekBills.length} due
+            </ThemedText>
+          </Pressable>
+          {hot ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => router.push('/budget')}
+              style={({ pressed }) => [styles.instrument, { backgroundColor: theme.backgroundElement, borderColor: theme.border }, pressed && styles.pressed]}>
+              <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
+                {hot.name}
+              </ThemedText>
+              <ThemedText type="smallBold" style={styles.instrumentValue}>
+                {Math.round(hot.share * 100)}%
+              </ThemedText>
+              <ThemedText type="small" style={{ color: hot.share > monthShare ? theme.danger : theme.success }}>
+                {hot.share > monthShare ? 'running hot' : 'steady'}
+              </ThemedText>
+            </Pressable>
           ) : null}
         </View>
 
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => view.nextBill && toggleReminder(view.nextBill.name)}
-          style={({ pressed }) => [pressed && styles.pressed]}>
-          <Card>
-            <ThemedText type="smallBold">Next bill</ThemedText>
-            {view.nextBill ? (
-              <>
-                <ThemedText>
-                  {view.nextBill.name} · {formatMoney(view.nextBill.amount)}
-                </ThemedText>
-                <ThemedText type="small" themeColor="textSecondary">
-                  {view.nextBillDue}. {reminders[view.nextBill.name] ? 'Penny will tell you the day before.' : 'Tap to be told the day before.'}
-                </ThemedText>
-              </>
-            ) : (
-              <ThemedText type="small" themeColor="textSecondary">
-                No bill with a date yet.
-              </ThemedText>
-            )}
-          </Card>
-        </Pressable>
-
-        <Pressable accessibilityRole="button" onPress={() => router.push('/budget')} style={({ pressed }) => [pressed && styles.pressed]}>
-          <Card>
-            <ThemedText type="smallBold">This month</ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              In {formatMoney(view.income)} · Out {formatMoney(view.spent)} · Left {formatMoney(view.left)}
+        {weekBills.length > 0 ? (
+          <View style={[styles.timeline, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
+            <ThemedText type="small" style={{ color: theme.leather }}>
+              Next up
             </ThemedText>
-          </Card>
-        </Pressable>
+            {weekBills.map((bill) => (
+              <Pressable
+                key={`${bill.name}-${bill.dueDay}`}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: !!reminders[bill.name] }}
+                accessibilityLabel={`Remind me the day before ${bill.name}`}
+                onPress={() => toggleReminder(bill.name)}
+                style={styles.timelineRow}>
+                <ThemedText type="small" themeColor="textSecondary" style={styles.timelineDay}>
+                  {weekday(bill.dueDay)}
+                </ThemedText>
+                <View style={[styles.timelineDot, { backgroundColor: theme.brass }]} />
+                <ThemedText type="small" style={styles.flex} numberOfLines={1}>
+                  {bill.name}
+                  {reminders[bill.name] ? ' 🔔' : ''}
+                </ThemedText>
+                <ThemedText type="smallBold">−{formatMoney(bill.amount)}</ThemedText>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+
+        {view.unsure > 0 ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push({ pathname: '/transactions', params: { review: '1' } })}
+            style={({ pressed }) => [styles.needsYou, { backgroundColor: theme.backgroundElement, borderColor: theme.brass }, pressed && styles.pressed]}>
+            <View style={styles.flex}>
+              <ThemedText type="smallBold">
+                {view.unsure} {view.unsure === 1 ? 'charge needs' : 'charges need'} you
+              </ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">
+                About {Math.max(10, Math.round(view.unsure * 7 / 10) * 10)} seconds. Penny filed the rest.
+              </ThemedText>
+            </View>
+            <ThemedText type="smallBold" style={{ color: theme.primary }}>
+              Sort
+            </ThemedText>
+          </Pressable>
+        ) : view.note ? (
+          <ThemedText type="small" themeColor="textSecondary" style={styles.center}>
+            {view.note}
+          </ThemedText>
+        ) : null}
 
         <Pressable
           accessibilityRole="button"
@@ -292,39 +401,11 @@ export default function TodayScreen() {
               amount: '',
               date: `${view.safe.month}-01`,
             })
-          }
-          style={({ pressed }) => [pressed && styles.pressed]}>
-          <Card>
-            <ThemedText type="smallBold">Set aside</ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              {view.setAsides.length > 0
-                ? `${formatMoney(view.setAsideMonthly)} a month · ${view.setAsides
-                    .slice(0, 3)
-                    .map((item) => item.name)
-                    .join(', ')}. Tap to add one Penny missed.`
-                : 'Yearly and one-time costs, as a monthly amount. Tap to add one.'}
-            </ThemedText>
-          </Card>
-        </Pressable>
-
-        {onlyIfNeeded ? (
-          <Pressable
-            accessibilityRole="button"
-            disabled={view.unsure === 0}
-            onPress={() => router.push({ pathname: '/transactions', params: { review: '1' } })}
-            style={({ pressed }) => [pressed && styles.pressed]}>
-            <Card>
-              <ThemedText type="smallBold">Only if needed</ThemedText>
-              <ThemedText type="small" themeColor="textSecondary">
-                {onlyIfNeeded}
-              </ThemedText>
-            </Card>
-          </Pressable>
-        ) : null}
-
-        <Pressable accessibilityRole="button" onPress={() => router.push('/afford')}>
-          <ThemedText type="small" themeColor="textSecondary" style={styles.link}>
-            Check a purchase
+          }>
+          <ThemedText type="small" themeColor="textSecondary" style={styles.center}>
+            {view.setAsides.length > 0
+              ? `Setting aside ${formatMoney(view.setAsideMonthly)} a month for yearly costs · add one`
+              : 'Add a yearly or one-time cost to set aside for'}
           </ThemedText>
         </Pressable>
       </ScrollView>
@@ -345,8 +426,83 @@ const styles = StyleSheet.create({
   },
   hero: {
     alignItems: 'center',
-    gap: Spacing.one,
+    gap: Spacing.two,
+    padding: Spacing.four,
+    borderRadius: Radius.card,
+  },
+  heroNote: {
+    color: '#E8E1D4',
+    textAlign: 'center',
+  },
+  gaugeTrack: {
+    alignSelf: 'stretch',
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#2E3B59',
+    overflow: 'hidden',
+  },
+  gaugeFill: {
+    height: 8,
+    borderRadius: 4,
+  },
+  heroActions: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+    marginTop: Spacing.one,
+  },
+  heroButton: {
+    flex: 1,
+    alignItems: 'center',
     paddingVertical: Spacing.two,
+    borderRadius: Radius.card,
+  },
+  heroButtonQuiet: {
+    borderWidth: 1,
+    borderColor: '#4A5878',
+  },
+  instruments: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
+  instrument: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: Radius.card,
+    padding: Spacing.two,
+    gap: 2,
+  },
+  instrumentValue: {
+    fontSize: 18,
+  },
+  timeline: {
+    borderWidth: 1,
+    borderRadius: Radius.card,
+    padding: Spacing.three,
+    gap: Spacing.two,
+  },
+  timelineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  timelineDay: {
+    width: 34,
+  },
+  timelineDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  flex: {
+    flex: 1,
+  },
+  needsYou: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderWidth: 1.5,
+    borderRadius: Radius.card,
+    padding: Spacing.three,
   },
   center: {
     textAlign: 'center',

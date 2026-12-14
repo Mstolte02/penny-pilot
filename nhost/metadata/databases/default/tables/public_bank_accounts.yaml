@@ -1,6 +1,10 @@
 table:
   name: bank_accounts
   schema: public
+object_relationships:
+  - name: plaid_item
+    using:
+      foreign_key_constraint_on: plaid_item_id
 select_permissions:
   - role: user
     permission:
@@ -23,54 +27,17 @@ select_permissions:
       filter:
         user_id:
           _eq: X-Hasura-User-Id
-insert_permissions:
-  - role: user
-    permission:
-      check: {}
-      columns:
-        - id
-        - plaid_item_id
-        - provider
-        - provider_account_id
-        - name
-        - official_name
-        - mask
-        - kind
-        - current_balance
-        - available_balance
-        - iso_currency_code
-        - hidden
-        - created_at
-        - updated_at
-      set:
-        user_id: X-Hasura-User-Id
+# Accounts are written only by the Plaid functions (admin role). The app may
+# hide or show an account, and nothing else.
 update_permissions:
   - role: user
     permission:
       columns:
-        - plaid_item_id
-        - provider
-        - provider_account_id
-        - name
-        - official_name
-        - mask
-        - kind
-        - current_balance
-        - available_balance
-        - iso_currency_code
         - hidden
         - updated_at
       filter:
         user_id:
           _eq: X-Hasura-User-Id
-      check: null
-delete_permissions:
-  - role: user
-    permission:
-      filter:
+      check:
         user_id:
           _eq: X-Hasura-User-Id
-object_relationships:
-  - name: plaid_item
-    using:
-      foreign_key_constraint_on: plaid_item_id

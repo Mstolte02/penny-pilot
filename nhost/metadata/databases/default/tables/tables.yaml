@@ -21,6 +21,7 @@
 - "!include public_categories.yaml"
 - "!include public_entitlements.yaml"
 - "!include public_forecast_snapshots.yaml"
+- "!include public_function_rate_limits.yaml"
 - "!include public_goals.yaml"
 - "!include public_merchant_rules.yaml"
 - "!include public_plaid_items.yaml"

@@ -9,6 +9,7 @@ import {
   readCategorizeRequest,
 } from './_shared/categorize';
 import { fail, guardRequest, HttpError, json, requireUser } from './_shared/http';
+import { CATEGORIZE_LIMIT, takeRateLimit } from './_shared/rate-limit';
 
 /** Small and fast: this only sorts short names into a given list. */
 const MODEL = 'claude-haiku-5-5';
@@ -20,7 +21,7 @@ const MODEL = 'claude-haiku-5-5';
 export default async function categorizeMerchants(req: Request, res: Response) {
   if (guardRequest(req, res)) return;
   try {
-    requireUser(req);
+    const user = requireUser(req);
     if (!process.env.ANTHROPIC_API_KEY) {
       throw new HttpError(503, 'AI sorting is not set up yet.', true);
     }
@@ -30,6 +31,14 @@ export default async function categorizeMerchants(req: Request, res: Response) {
       input = readCategorizeRequest(req.body);
     } catch (error) {
       throw new HttpError(400, error instanceof Error ? error.message : 'Bad request.');
+    }
+
+    try {
+      await takeRateLimit(user.id, CATEGORIZE_LIMIT);
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      // The counter itself failed. Sorting still runs; the log shows the counter is down.
+      console.error('AI sorting rate limit could not be checked', error);
     }
 
     const client = new Anthropic();

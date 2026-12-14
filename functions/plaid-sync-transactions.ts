@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type { Request, Response } from 'express';
 
 import { adminGraphql } from './_shared/graphql';
@@ -6,49 +8,37 @@ import {
   accountKind,
   decryptAccessToken,
   historyReadyFromStatus,
-  normalizeMerchant,
+  isItemGone,
   PAGE_TIME_BUDGET_MS,
   PENDING_REMOVAL_CURSOR,
-  PlaidError,
+  plaidErrorCode,
   plaidFetch,
   RELOGIN_ERROR_CODES,
   removePlaidItem,
-  shouldYield,
+  SYNC_PAGE_SIZE,
   webhookField,
 } from './_shared/plaid';
 import { normalizeRecurringStreams, recurringIsFresh, type StoredRecurringStream } from './_shared/recurring';
+import {
+  buildApplyRequests,
+  claimItemWithWait,
+  pageBudgetSpent,
+  pendingPairs,
+  pendingRenames,
+  pullChanges,
+  releaseItem,
+  transactionRow,
+  type LockedItem,
+  type PlaidAccount,
+  type SyncResponse,
+} from './_shared/transactions-sync';
+
+export { SYNCED_ROW_NEEDS_REVIEW, TRANSACTION_UPDATE_COLUMNS } from './_shared/transactions-sync';
 
 const RECURRING_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+/** How long a sync waits for another sync of the same Item to finish. */
+const CLAIM_WAIT_MS = 2500;
 
-type PlaidAccount = {
-  account_id: string;
-  balances: { available: number | null; current: number | null; iso_currency_code: string | null };
-  mask: string | null;
-  name: string;
-  official_name: string | null;
-  subtype: string | null;
-  type: string;
-};
-type PlaidTransaction = {
-  account_id: string;
-  amount: number;
-  category: string[] | null;
-  date: string;
-  merchant_name: string | null;
-  name: string;
-  pending: boolean;
-  transaction_id: string;
-  personal_finance_category?: { primary: string; detailed: string; confidence_level?: string } | null;
-};
-type SyncResponse = {
-  accounts: PlaidAccount[];
-  added: PlaidTransaction[];
-  modified: PlaidTransaction[];
-  removed: { transaction_id: string }[];
-  next_cursor: string;
-  has_more: boolean;
-  transactions_update_status?: string;
-};
 type Counts = {
   added: number;
   modified: number;
@@ -56,89 +46,34 @@ type Counts = {
   partial: boolean;
   historicalComplete: boolean;
   updateStatus: string | null;
-};
-type Item = {
-  id: string;
-  user_id?: string;
-  institution_name: string | null;
-  access_token_ciphertext: string;
-  cursor: string | null;
-  recurring_streams?: unknown;
+  /** Another sync of this Item was running, so this one did nothing. */
+  busy?: boolean;
 };
 
-/**
- * Server review flag written on a new Plaid row.
- * Review runs on the phone, in the same radar as a CSV keyword guess
- * (`buildBankTransactions` sets `needsReview`). This flag stays false so the
- * server review cards do not show the same charge a second time.
- * `clearServerReviewQueue` already empties that queue after each sync.
- * Re-syncs omit `needs_review` from the conflict columns, so a row someone
- * already marked reviewed on the server stays reviewed.
- */
-export const SYNCED_ROW_NEEDS_REVIEW = false;
+const emptyCounts = (historicalComplete: boolean, updateStatus: string | null = null): Counts => ({
+  added: 0,
+  modified: 0,
+  removed: 0,
+  partial: false,
+  historicalComplete,
+  updateStatus,
+});
 
-/** Columns a later sync may refresh. Review and category choices are not in this list. */
-export const TRANSACTION_UPDATE_COLUMNS = [
-  'account_id',
-  'date',
-  'merchant_name',
-  'normalized_merchant',
-  'original_description',
-  'amount',
-  'kind',
-  'pending',
-  'excluded_from_budget',
-  'plaid_category',
-  'raw_provider_payload',
-  'updated_at',
-] as const;
-
-const TRANSFER_DETAILED = new Set([
-  'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT',
-  'TRANSFER_IN_ACCOUNT_TRANSFER',
-  'TRANSFER_OUT_ACCOUNT_TRANSFER',
-  'TRANSFER_IN_SAVINGS',
-  'TRANSFER_OUT_SAVINGS',
-  'TRANSFER_IN_INVESTMENT_AND_RETIREMENT_FUNDS',
-  'TRANSFER_OUT_INVESTMENT_AND_RETIREMENT_FUNDS',
-  'TRANSFER_IN_CASH_ADVANCES_AND_LOANS',
-]);
-
-function isTransfer(transaction: PlaidTransaction) {
-  const detailed = transaction.personal_finance_category?.detailed;
-  return Boolean(detailed && TRANSFER_DETAILED.has(detailed));
-}
-
-async function saveCursor(
-  itemId: string,
-  userId: string,
-  cursor: string | null,
-  status: string,
-  updateStatus: string | null
-) {
-  const at = new Date().toISOString();
-  const set: Record<string, unknown> = { cursor, status, last_synced_at: at, updated_at: at };
-  if (updateStatus) set.transactions_update_status = updateStatus;
-  await adminGraphql(
-    `mutation Cursor($id: uuid!, $userId: uuid!, $set: plaid_items_set_input!) {
-      update_plaid_items(where: {id: {_eq: $id}, user_id: {_eq: $userId}}, _set: $set) { affected_rows }
-    }`,
-    { id: itemId, userId, set }
-  );
-}
-
-async function rememberWebhook(accessToken: string) {
+/** Saves the webhook URL on an Item once. Returns the URL now stored at Plaid, or null. */
+async function rememberWebhook(accessToken: string, current: string | null) {
   const webhook = webhookField(process.env.PLAID_WEBHOOK_URL);
-  if (!('webhook' in webhook)) return;
+  if (!('webhook' in webhook) || webhook.webhook === current) return null;
   try {
     await plaidFetch('/item/webhook/update', { access_token: accessToken, webhook: webhook.webhook });
+    return webhook.webhook;
   } catch (error) {
     // A missing or rejected URL must not block the transaction pull.
     console.error(error);
+    return null;
   }
 }
 
-async function rememberRecurring(userId: string, item: Item, accessToken: string, force: boolean) {
+async function rememberRecurring(userId: string, item: LockedItem, accessToken: string, force: boolean) {
   if (!force && recurringIsFresh(item.recurring_streams, Date.now(), RECURRING_MAX_AGE_MS)) return;
   try {
     const payload = await plaidFetch<{ inflow_streams?: unknown[]; outflow_streams?: unknown[] }>(
@@ -166,12 +101,60 @@ async function rememberRecurring(userId: string, item: Item, accessToken: string
   }
 }
 
-async function syncItem(
-  userId: string,
-  item: Item,
+async function saveAccounts(userId: string, itemId: string, accounts: PlaidAccount[]) {
+  if (accounts.length === 0) return [];
+  const at = new Date().toISOString();
+  const saved = await adminGraphql<{
+    insert_bank_accounts: { returning: { id: string; provider_account_id: string }[] };
+  }>(
+    `mutation Accounts($objects: [bank_accounts_insert_input!]!) {
+      insert_bank_accounts(
+        objects: $objects
+        on_conflict: {
+          constraint: bank_accounts_user_id_provider_account_id_key
+          update_columns: [name, official_name, mask, kind, current_balance, available_balance, iso_currency_code, updated_at]
+        }
+      ) { returning { id provider_account_id } }
+    }`,
+    {
+      objects: accounts.map((account) => ({
+        user_id: userId,
+        plaid_item_id: itemId,
+        provider_account_id: account.account_id,
+        name: account.name,
+        official_name: account.official_name,
+        mask: account.mask,
+        kind: accountKind(account.type, account.subtype ?? undefined),
+        current_balance: account.balances.current,
+        available_balance: account.balances.available,
+        iso_currency_code: account.balances.iso_currency_code ?? 'USD',
+        hidden: false,
+        updated_at: at,
+      })),
+    }
+  );
+  return saved.insert_bank_accounts.returning;
+}
+
+async function storedProviderIds(userId: string, ids: string[]) {
+  if (ids.length === 0) return new Set<string>();
+  const data = await adminGraphql<{ transactions: { provider_transaction_id: string }[] }>(
+    `query Stored($userId: uuid!, $ids: [String!]!) {
+      transactions(where: {user_id: {_eq: $userId}, provider_transaction_id: {_in: $ids}}) { provider_transaction_id }
+    }`,
+    { userId, ids }
+  );
+  return new Set(data.transactions.map((row) => row.provider_transaction_id));
+}
+
+/** Pulls and writes one Item. The caller holds the Item's sync claim. */
+async function syncLockedItem(
+  item: LockedItem,
+  lockId: string,
   startedAt: number,
   options?: { forceRecurring?: boolean }
 ): Promise<Counts> {
+  const userId = item.user_id;
   if (item.cursor === PENDING_REMOVAL_CURSOR) {
     await removePlaidItem(item.access_token_ciphertext);
     await adminGraphql(
@@ -180,163 +163,161 @@ async function syncItem(
       }`,
       { id: item.id, userId }
     );
-    return { added: 0, modified: 0, removed: 0, partial: false, historicalComplete: true, updateStatus: null };
+    return emptyCounts(true);
   }
 
   const accessToken = await decryptAccessToken(item.access_token_ciphertext);
-  await rememberWebhook(accessToken);
-  let cursor = item.cursor;
-  let hasMore = true;
-  const counts: Counts = {
-    added: 0,
-    modified: 0,
-    removed: 0,
-    partial: false,
-    historicalComplete: false,
-    updateStatus: null,
-  };
-  let updateStatus: string | null = null;
-  const accountIdByProviderId = new Map<string, string>();
-  const existing = await adminGraphql<{ bank_accounts: { id: string; provider_account_id: string }[] }>(
+  const existingAccounts = adminGraphql<{ bank_accounts: { id: string; provider_account_id: string }[] }>(
     `query Existing($userId: uuid!, $itemId: uuid!) {
       bank_accounts(where: {user_id: {_eq: $userId}, plaid_item_id: {_eq: $itemId}}) { id provider_account_id }
     }`,
     { userId, itemId: item.id }
   );
-  for (const account of existing.bank_accounts) {
+  const [webhookUrl, existing] = await Promise.all([rememberWebhook(accessToken, item.webhook_url), existingAccounts]);
+
+  // '' is Plaid's "from the beginning" cursor. sync_base_cursor is set only while a
+  // pagination that the time limit cut short is still unfinished.
+  const startCursor = item.cursor ?? '';
+  const restartCursor = item.sync_base_cursor ?? startCursor;
+  const pull = await pullChanges(
+    (cursor) =>
+      plaidFetch<SyncResponse>('/transactions/sync', {
+        access_token: accessToken,
+        ...(cursor ? { cursor } : {}),
+        count: SYNC_PAGE_SIZE,
+        options: { include_personal_finance_category: true },
+      }),
+    startCursor,
+    restartCursor,
+    () => pageBudgetSpent(startedAt)
+  );
+
+  const accountIdByProviderId = new Map<string, string>();
+  for (const account of existing.bank_accounts) accountIdByProviderId.set(account.provider_account_id, account.id);
+  for (const account of await saveAccounts(userId, item.id, [...pull.accounts.values()])) {
     accountIdByProviderId.set(account.provider_account_id, account.id);
   }
 
-  while (hasMore) {
-    const sync = await plaidFetch<SyncResponse>('/transactions/sync', {
-      access_token: accessToken,
-      cursor,
-      options: { include_personal_finance_category: true },
-    });
-    cursor = sync.next_cursor;
-    hasMore = sync.has_more;
-    if (sync.transactions_update_status) updateStatus = sync.transactions_update_status;
-    counts.updateStatus = updateStatus;
+  const upserts = [...pull.upserts.values()];
+  const pairs = pendingPairs(upserts);
+  const renames = pendingRenames(pairs, await storedProviderIds(userId, pairs.flat()));
 
-    if (sync.accounts.length > 0) {
-      const saved = await adminGraphql<{
-        insert_bank_accounts: { returning: { id: string; provider_account_id: string }[] };
-      }>(
-        `mutation Accounts($objects: [bank_accounts_insert_input!]!) {
-          insert_bank_accounts(
-            objects: $objects
-            on_conflict: {
-              constraint: bank_accounts_user_id_provider_account_id_key
-              update_columns: [name, official_name, mask, kind, current_balance, available_balance, iso_currency_code, updated_at]
-            }
-          ) { returning { id provider_account_id } }
-        }`,
-        {
-          objects: sync.accounts.map((account) => ({
-            user_id: userId,
-            plaid_item_id: item.id,
-            provider_account_id: account.account_id,
-            name: account.name,
-            official_name: account.official_name,
-            mask: account.mask,
-            kind: accountKind(account.type, account.subtype ?? undefined),
-            current_balance: account.balances.current,
-            available_balance: account.balances.available,
-            iso_currency_code: account.balances.iso_currency_code ?? 'USD',
-            hidden: false,
-            updated_at: new Date().toISOString(),
-          })),
-        }
-      );
-      for (const account of saved.insert_bank_accounts.returning) {
-        accountIdByProviderId.set(account.provider_account_id, account.id);
-      }
-    }
+  const at = new Date().toISOString();
+  const rows = upserts.flatMap((transaction) => {
+    const accountId = accountIdByProviderId.get(transaction.account_id);
+    return accountId ? [transactionRow(userId, accountId, transaction, at)] : [];
+  });
 
-    const transactionRows = [...sync.added, ...sync.modified]
-      .map((transaction) => {
-        const accountId = accountIdByProviderId.get(transaction.account_id);
-        if (!accountId) return null;
-        const merchant = transaction.merchant_name ?? transaction.name;
-        const pfc = transaction.personal_finance_category;
-        return {
-          user_id: userId,
-          account_id: accountId,
-          provider_transaction_id: transaction.transaction_id,
-          date: transaction.date,
-          merchant_name: merchant,
-          normalized_merchant: normalizeMerchant(merchant),
-          original_description: transaction.name,
-          amount: Math.abs(transaction.amount),
-          kind: transaction.amount < 0 ? 'income' : 'expense',
-          category_confidence: 'none',
-          needs_review: SYNCED_ROW_NEEDS_REVIEW,
-          pending: transaction.pending,
-          excluded_from_budget: isTransfer(transaction),
-          plaid_category: pfc ? [pfc.primary, pfc.detailed] : (transaction.category ?? []),
-          raw_provider_payload: transaction,
-          updated_at: new Date().toISOString(),
-        };
-      })
-      .filter(Boolean);
+  const itemSet: Record<string, unknown> = {
+    cursor: pull.nextCursor,
+    // Keep the pagination's start until Plaid reports has_more = false.
+    sync_base_cursor: pull.hasMore ? restartCursor : null,
+    status: 'healthy',
+    last_error_code: null,
+    last_synced_at: at,
+    updated_at: at,
+  };
+  if (pull.updateStatus) itemSet.transactions_update_status = pull.updateStatus;
+  if (webhookUrl) itemSet.webhook_url = webhookUrl;
 
-    if (transactionRows.length > 0) {
-      await adminGraphql(
-        `mutation Transactions($objects: [transactions_insert_input!]!) {
-          insert_transactions(
-            objects: $objects
-            on_conflict: {
-              constraint: transactions_user_id_provider_transaction_id_key
-              update_columns: [${TRANSACTION_UPDATE_COLUMNS.join(', ')}]
-            }
-          ) { affected_rows }
-        }`,
-        { objects: transactionRows }
-      );
-    }
-
-    if (sync.removed.length > 0) {
-      await adminGraphql(
-        `mutation Remove($userId: uuid!, $ids: [String!]!) {
-          delete_transactions(where: {user_id: {_eq: $userId}, provider_transaction_id: {_in: $ids}}) { affected_rows }
-        }`,
-        { userId, ids: sync.removed.map((transaction) => transaction.transaction_id) }
-      );
-    }
-
-    // Persist the cursor after each page so a timeout does not replay finished pages.
-    await saveCursor(item.id, userId, cursor, 'healthy', updateStatus);
-    counts.added += sync.added.length;
-    counts.modified += sync.modified.length;
-    counts.removed += sync.removed.length;
-    if (shouldYield(startedAt, hasMore)) {
-      counts.partial = true;
-      counts.historicalComplete = false;
-      return counts;
-    }
+  for (const request of buildApplyRequests({
+    userId,
+    rows,
+    renames,
+    removedIds: [...pull.removed],
+    itemId: item.id,
+    lockId,
+    itemSet,
+  })) {
+    await adminGraphql(request.query, request.variables);
   }
 
-  counts.historicalComplete = historyReadyFromStatus(updateStatus);
-  // Bills and paychecks. Skip when this page already used the time budget, or when a recent fetch is stored.
-  if (Date.now() - startedAt < PAGE_TIME_BUDGET_MS - 1500) {
+  const updateStatus = pull.updateStatus ?? item.transactions_update_status;
+  const counts: Counts = {
+    added: pull.counts.added,
+    modified: pull.counts.modified,
+    removed: pull.counts.removed,
+    partial: pull.hasMore,
+    historicalComplete: !pull.hasMore && historyReadyFromStatus(updateStatus),
+    updateStatus,
+  };
+  // Bills and paychecks. Skip when the pull used the time budget, or a recent fetch is stored.
+  if (!pull.hasMore && Date.now() - startedAt < PAGE_TIME_BUDGET_MS) {
     await rememberRecurring(userId, item, accessToken, options?.forceRecurring === true);
   }
   return counts;
 }
 
-/** Webhook entry. Looks the Item up by Plaid's id and continues the cursor, so history can arrive while the app is closed. */
+/** Claims, syncs and releases one Item. Returns null when another sync holds it. */
+async function syncItemById(itemId: string, startedAt: number, options?: { forceRecurring?: boolean }) {
+  const lockId = randomUUID();
+  const waitUntil = Math.min(Date.now() + CLAIM_WAIT_MS, startedAt + PAGE_TIME_BUDGET_MS);
+  const item = await claimItemWithWait(adminGraphql, itemId, lockId, waitUntil);
+  if (!item) return null;
+  try {
+    return await syncLockedItem(item, lockId, startedAt, options);
+  } finally {
+    await releaseItem(adminGraphql, itemId, lockId).catch((error) => console.error(error));
+  }
+}
+
+/** Status shown in the app after a failed sync, and the message for the person. */
+export function failureFor(error: unknown, bank: string) {
+  const code = plaidErrorCode(error);
+  if (isItemGone(error)) {
+    return {
+      status: 'needs-reconnect',
+      code,
+      relogin: true,
+      message: `${bank} is no longer connected through Plaid. Tap Disconnect under Bank Accounts, then connect it again.`,
+    };
+  }
+  if (code !== null && RELOGIN_ERROR_CODES.has(code)) {
+    return {
+      status: 'needs-reconnect',
+      code,
+      relogin: true,
+      message: `${bank} needs you to sign in again. Tap Reconnect under Bank Accounts.`,
+    };
+  }
+  return { status: 'error', code, relogin: false, message: `${bank} could not sync. Try again in a minute.` };
+}
+
+async function markFailed(itemId: string, userId: string, status: string, code: string | null) {
+  await adminGraphql(
+    `mutation Status($id: uuid!, $userId: uuid!, $status: String!, $code: String, $at: timestamptz!) {
+      update_plaid_items(
+        where: {id: {_eq: $id}, user_id: {_eq: $userId}}
+        _set: {status: $status, last_error_code: $code, updated_at: $at}
+      ) { affected_rows }
+    }`,
+    { id: itemId, userId, status, code, at: new Date().toISOString() }
+  );
+}
+
+/**
+ * Webhook entry. Looks the Item up by Plaid's id and continues the cursor, so history
+ * can arrive while the app is closed. Returns null for an unknown Item and
+ * `busy: true` when another sync of it is running.
+ */
 export async function syncProviderItem(plaidItemId: string, options?: { forceRecurring?: boolean }) {
-  const data = await adminGraphql<{ plaid_items: Item[] }>(
+  const startedAt = Date.now();
+  const data = await adminGraphql<{ plaid_items: { id: string; user_id: string; institution_name: string | null }[] }>(
     `query ByPlaid($plaidItemId: String!) {
-      plaid_items(where: {plaid_item_id: {_eq: $plaidItemId}}, limit: 1) {
-        id user_id institution_name access_token_ciphertext cursor recurring_streams
-      }
+      plaid_items(where: {plaid_item_id: {_eq: $plaidItemId}}, limit: 1) { id user_id institution_name }
     }`,
     { plaidItemId }
   );
-  const item = data.plaid_items[0];
-  if (!item?.user_id) return null;
-  return syncItem(item.user_id, item, Date.now(), options);
+  const found = data.plaid_items[0];
+  if (!found?.user_id) return null;
+  try {
+    const counts = await syncItemById(found.id, startedAt, options);
+    return counts ?? { ...emptyCounts(false), busy: true };
+  } catch (error) {
+    const failure = failureFor(error, found.institution_name ?? 'A bank');
+    await markFailed(found.id, found.user_id, failure.status, failure.code).catch((inner) => console.error(inner));
+    throw error;
+  }
 }
 
 export default async function plaidSyncTransactions(req: Request, res: Response) {
@@ -348,30 +329,38 @@ export default async function plaidSyncTransactions(req: Request, res: Response)
     // Hasura rejects a declared variable the query does not use, so declare and send
     // $institutionId only when the caller asked for one bank.
     const oneBank = typeof institutionId === 'string';
-    const data = await adminGraphql<{ plaid_items: Item[] }>(
+    const data = await adminGraphql<{
+      plaid_items: { id: string; institution_name: string | null; transactions_update_status: string | null }[];
+    }>(
       `query Items($userId: uuid!${oneBank ? ', $institutionId: uuid!' : ''}) {
-        plaid_items(where: {${oneBank ? 'id: {_eq: $institutionId}, ' : ''}user_id: {_eq: $userId}}) {
-          id user_id institution_name access_token_ciphertext cursor recurring_streams
+        plaid_items(where: {${oneBank ? 'id: {_eq: $institutionId}, ' : ''}user_id: {_eq: $userId}}, order_by: {created_at: asc}) {
+          id institution_name transactions_update_status
         }
       }`,
       oneBank ? { userId: user.id, institutionId } : { userId: user.id }
     );
-    if (typeof institutionId === 'string' && data.plaid_items.length === 0) {
+    if (oneBank && data.plaid_items.length === 0) {
       throw new HttpError(404, 'That bank connection was not found.');
     }
 
-    const total: Counts = {
-      added: 0,
-      modified: 0,
-      removed: 0,
-      partial: false,
-      historicalComplete: true,
-      updateStatus: null,
-    };
+    const total = emptyCounts(true);
     const failures: string[] = [];
+    let failed = 0;
+    let reloginOnly = true;
     for (const item of data.plaid_items) {
+      if (pageBudgetSpent(startedAt)) {
+        // Out of time before this bank started. The app calls again for the rest.
+        total.partial = true;
+        total.historicalComplete = false;
+        break;
+      }
       try {
-        const counts = await syncItem(user.id, item, startedAt);
+        const counts = await syncItemById(item.id, startedAt);
+        if (!counts) {
+          // A webhook is syncing this bank right now. Its rows land on their own.
+          if (!historyReadyFromStatus(item.transactions_update_status)) total.historicalComplete = false;
+          continue;
+        }
         total.added += counts.added;
         total.modified += counts.modified;
         total.removed += counts.removed;
@@ -383,25 +372,16 @@ export default async function plaidSyncTransactions(req: Request, res: Response)
           break;
         }
       } catch (error) {
-        total.historicalComplete = false;
-        const relogin = error instanceof PlaidError && error.code !== null && RELOGIN_ERROR_CODES.has(error.code);
-        const bank = item.institution_name ?? 'A bank';
         console.error(error);
-        failures.push(
-          relogin
-            ? `${bank} needs you to sign in again. Tap Reconnect under Bank Accounts.`
-            : `${bank} could not sync. Try again in a minute.`
-        );
-        await adminGraphql(
-          `mutation Status($id: uuid!, $userId: uuid!, $status: String!, $at: timestamptz!) {
-            update_plaid_items(where: {id: {_eq: $id}, user_id: {_eq: $userId}}, _set: {status: $status, updated_at: $at}) { affected_rows }
-          }`,
-          { id: item.id, userId: user.id, status: relogin ? 'needs-reconnect' : 'error', at: new Date().toISOString() }
-        );
+        total.historicalComplete = false;
+        failed += 1;
+        const failure = failureFor(error, item.institution_name ?? 'A bank');
+        if (!failure.relogin) reloginOnly = false;
+        failures.push(failure.message);
+        await markFailed(item.id, user.id, failure.status, failure.code).catch((inner) => console.error(inner));
       }
     }
-    if (failures.length > 0 && failures.length === data.plaid_items.length && !total.partial) {
-      const reloginOnly = failures.every((message) => message.includes('sign in again'));
+    if (failed > 0 && failed === data.plaid_items.length && !total.partial) {
       throw new HttpError(reloginOnly ? 400 : 500, failures.join(' '), true);
     }
     json(res, { ...total, failures });

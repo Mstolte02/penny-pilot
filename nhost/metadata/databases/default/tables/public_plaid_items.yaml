@@ -22,6 +22,8 @@ select_permissions:
         - transactions_update_status
         - days_requested
         - recurring_streams
+        - last_error_code
+        - new_accounts_available
         - created_at
         - updated_at
       filter:

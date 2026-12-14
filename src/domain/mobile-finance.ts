@@ -211,7 +211,8 @@ export function safeToSpendToday(
   const isFlexible = (transaction: MobileTransaction) => {
     if (transaction.type !== 'expense') return false;
     if (setAsideMerchants.size > 0 && setAsideMerchants.has(spendKey(transaction.item ?? ''))) return false;
-    if (!transaction.category || transaction.category === 'Uncategorized') return true;
+    // Unsorted money out counts now. Unsorted money in (a Venmo payback) waits for review.
+    if (!transaction.category || transaction.category === 'Uncategorized') return transaction.moneyOut > 0;
     const sub = transaction.subcategory ?? 'Uncategorized';
     return variablePairs.some(
       ([category, subcategory]) =>

@@ -18,11 +18,19 @@ import {
  *   4. Plaid's personal finance category (a matching budget line, otherwise Penny's own categories),
  *   5. keyword rules on the merchant, description, and counterparties,
  *   6. otherwise "Uncategorized", which puts it on the review radar.
- * A Plaid category guess stays on that radar until the person confirms it, the same
+ * A Plaid category at high or very high confidence is filed without review. A less
+ * sure Plaid guess, a keyword guess, or no category waits for the person, the same
  * way a CSV keyword guess does. Transfers and income do not.
  * Transfers between the user's own accounts and card payments never count as spending.
  * Person-to-person payments and ATM cash skip steps 2 to 4 and always go on the radar.
+ * Money back from a person (Venmo, Zelle) may be a friend paying back a share, or a
+ * gift or wages: it waits for the person to say which, and is not counted as income.
  * Money back under a spending category is a refund and lowers that category's spend.
+ *
+ * The person's own category for a bank row follows the charge when its server id
+ * changes: by Plaid's transaction id, by the pending id when a pending charge posts,
+ * and, after a bank is linked again (new ids everywhere), by account mask + date +
+ * amount + merchant when exactly one old and one new row share them.
  */
 
 export type BankFeedRow = {
@@ -41,6 +49,12 @@ export type BankFeedRow = {
   pfcConfidence: string | null;
   /** Merchant names Plaid put on counterparties, when the description itself is generic. */
   counterpartyNames?: string[];
+  /** Plaid's transaction id. Stable while the bank stays linked. */
+  providerTransactionId?: string | null;
+  /** On a posted charge: the Plaid id of the pending charge it replaces. */
+  pendingTransactionId?: string | null;
+  /** Last digits of the account, which survive linking the bank again. */
+  accountMask?: string | null;
 };
 
 export type CategorySource = 'user' | 'server' | 'history' | 'plaid' | 'rules' | 'none';
@@ -48,6 +62,9 @@ export type CategorySource = 'user' | 'server' | 'history' | 'plaid' | 'rules' |
 export type BankTransaction = StoredTransaction & {
   source: 'bank';
   categorySource: CategorySource;
+  /** Stable keys for the person's edits. Absent on rows saved before they existed. */
+  providerTransactionId?: string | null;
+  accountMask?: string | null;
 };
 
 export const BANK_ID_PREFIX = 'bank-';
@@ -145,6 +162,11 @@ const TRANSFER_DETAILED = new Set([
 ]);
 /** Person-to-person payments and cash: one merchant, many purposes. Always ask. */
 const ASK_EACH_TIME_DETAILED = new Set(['TRANSFER_OUT_OTHER_TRANSFER_OUT', 'TRANSFER_OUT_WITHDRAWAL']);
+/**
+ * Money in from a person (Venmo, Zelle, Cash App). Often a friend paying back their
+ * share, so it is not income by default. It goes on the radar uncategorized.
+ */
+const POSSIBLE_REPAYMENT_DETAILED = new Set(['TRANSFER_IN_OTHER_TRANSFER_IN']);
 
 const lower = (value: string) => value.toLowerCase();
 
@@ -245,10 +267,122 @@ export function bankRowNeedsReview(
   return categorySource === 'rules' || categorySource === 'none';
 }
 
+function isPossibleRepayment(row: BankFeedRow) {
+  return row.kind === 'income' && row.pfcDetailed !== null && POSSIBLE_REPAYMENT_DETAILED.has(row.pfcDetailed);
+}
+
 /** Money in that is real income. Money in under a spending category is a refund. */
 function isIncomeRow(row: BankFeedRow) {
-  if (row.kind !== 'income') return false;
+  if (row.kind !== 'income' || isPossibleRepayment(row)) return false;
   return !row.pfcPrimary || row.pfcPrimary === 'INCOME' || row.pfcPrimary === 'TRANSFER_IN';
+}
+
+const cents = (amount: number) => Math.round(Math.abs(amount) * 100);
+const merchantKey = (value: string) => lower(value).replace(/[^a-z0-9]+/g, ' ').trim();
+
+/** Mask + date + amount + merchant. Used only to carry edits across a re-link. */
+function fingerprint(mask: string | null | undefined, date: string, amount: number, merchant: string) {
+  return `${mask ?? ''}|${date}|${cents(amount)}|${merchantKey(merchant)}`;
+}
+
+function rowMerchant(row: BankFeedRow) {
+  return row.merchantName || row.originalDescription;
+}
+
+/**
+ * Finds the person's earlier edit for each feed row, strongest key first:
+ * the server row id, Plaid's transaction id, the pending id a posted charge
+ * replaces, then (only for rows whose ids are all gone) a unique fingerprint.
+ * Rows saved before the stable keys existed still match by server row id, and
+ * the rebuilt rows carry the new keys from then on.
+ */
+export function matchUserEdits(rows: BankFeedRow[], existing: StoredTransaction[]) {
+  const edited = existing.filter(
+    (transaction): transaction is BankTransaction => transaction.source === 'bank' && transaction.categorySource === 'user'
+  );
+  const byId = new Map(edited.map((transaction) => [transaction.id, transaction]));
+  const byProvider = new Map<string, BankTransaction>();
+  for (const transaction of edited) {
+    if (transaction.providerTransactionId) byProvider.set(transaction.providerTransactionId, transaction);
+  }
+
+  const matches = new Map<string, BankTransaction>();
+  const used = new Set<string>();
+  const take = (row: BankFeedRow, kept: BankTransaction | undefined) => {
+    if (!kept || used.has(kept.id)) return false;
+    matches.set(row.id, kept);
+    used.add(kept.id);
+    return true;
+  };
+  // Own ids first, so a pending row still in the feed keeps its edit before the
+  // posted row that replaces it looks for one.
+  let unmatched = rows.filter(
+    (row) =>
+      !take(
+        row,
+        byId.get(`${BANK_ID_PREFIX}${row.id}`) ??
+          (row.providerTransactionId ? byProvider.get(row.providerTransactionId) : undefined)
+      )
+  );
+  unmatched = unmatched.filter(
+    (row) => !take(row, row.pendingTransactionId ? byProvider.get(row.pendingTransactionId) : undefined)
+  );
+
+  // Re-link fallback. An old edit qualifies only when neither its server id nor its
+  // Plaid id is in the feed any more, so a live row never lends its edit to another.
+  const liveIds = new Set(rows.map((row) => `${BANK_ID_PREFIX}${row.id}`));
+  const liveProviders = new Set(rows.flatMap((row) => (row.providerTransactionId ? [row.providerTransactionId] : [])));
+  const orphans = edited.filter(
+    (transaction) =>
+      !used.has(transaction.id) &&
+      !liveIds.has(transaction.id) &&
+      !(transaction.providerTransactionId && liveProviders.has(transaction.providerTransactionId))
+  );
+  if (orphans.length === 0 || unmatched.length === 0) return matches;
+
+  const group = <T>(items: T[], key: (item: T) => string) => {
+    const groups = new Map<string, T[]>();
+    for (const item of items) groups.set(key(item), [...(groups.get(key(item)) ?? []), item]);
+    return groups;
+  };
+  // Rows saved before masks were stored match on date, amount and merchant alone.
+  const orphansWithMask = group(
+    orphans.filter((transaction) => transaction.accountMask),
+    (transaction) => fingerprint(transaction.accountMask, transaction.date, transaction.amount, transaction.item)
+  );
+  const orphansWithoutMask = group(
+    orphans.filter((transaction) => !transaction.accountMask),
+    (transaction) => fingerprint(null, transaction.date, transaction.amount, transaction.item)
+  );
+  const rowsWithMask = group(unmatched, (row) => fingerprint(row.accountMask, row.date, row.amount, rowMerchant(row)));
+  const rowsWithoutMask = group(unmatched, (row) => fingerprint(null, row.date, row.amount, rowMerchant(row)));
+
+  for (const row of unmatched) {
+    const withMask = fingerprint(row.accountMask, row.date, row.amount, rowMerchant(row));
+    const bare = fingerprint(null, row.date, row.amount, rowMerchant(row));
+    const candidates = row.accountMask ? orphansWithMask.get(withMask) : undefined;
+    if (candidates?.length === 1 && rowsWithMask.get(withMask)?.length === 1) {
+      take(row, candidates[0]);
+      continue;
+    }
+    const legacy = orphansWithoutMask.get(bare);
+    if (legacy?.length === 1 && rowsWithoutMask.get(bare)?.length === 1) take(row, legacy[0]);
+  }
+  return matches;
+}
+
+/**
+ * The person's categorized bank rows that are no longer in the feed (the bank was
+ * disconnected or is being linked again). The store should keep these aside and pass
+ * them back in `existing`, so the re-link fallback in `matchUserEdits` can find them.
+ * They must not be shown or counted as transactions.
+ */
+export function orphanedUserEdits(existing: StoredTransaction[], built: BankTransaction[]) {
+  const builtIds = new Set(built.map((transaction) => transaction.id));
+  return existing.filter(
+    (transaction): transaction is BankTransaction =>
+      transaction.source === 'bank' && transaction.categorySource === 'user' && !builtIds.has(transaction.id)
+  );
 }
 
 /**
@@ -262,30 +396,26 @@ export function buildBankTransactions(
   planLines: PlanLine[],
   merchantChoice: (merchant: string) => Choice | null
 ): BankTransaction[] {
-  const previous = new Map(
-    existing
-      .filter((transaction) => transaction.source === 'bank')
-      .map((transaction) => [transaction.id, transaction as BankTransaction])
-  );
+  const kept = matchUserEdits(rows, existing);
 
   // Pending charges count: leaving them out made safe-to-spend too high until they posted.
   // When a charge posts, Plaid removes the pending row in the same sync, so nothing doubles.
   return rows.map((row) => {
     const id = `${BANK_ID_PREFIX}${row.id}`;
-    const kept = previous.get(id);
-    const keptByUser = kept?.categorySource === 'user';
+    const previous = kept.get(row.id);
     // The user's call on transfer / income / spending wins over Plaid's.
-    const transfer = keptByUser ? kept.type === 'transfer' : isTransferRow(row);
-    const income = keptByUser ? kept.type === 'income' : !transfer && isIncomeRow(row);
+    const transfer = previous ? previous.type === 'transfer' : isTransferRow(row);
+    const income = previous ? previous.type === 'income' : !transfer && isIncomeRow(row);
     const type = transfer ? 'transfer' : income ? 'income' : 'expense';
     const amount = Math.abs(row.amount);
-    const askEachTime = row.pfcDetailed !== null && ASK_EACH_TIME_DETAILED.has(row.pfcDetailed);
+    const askEachTime =
+      (row.pfcDetailed !== null && ASK_EACH_TIME_DETAILED.has(row.pfcDetailed)) || isPossibleRepayment(row);
 
     let choice: Choice = { category: 'Uncategorized', subcategory: null };
     let categorySource: CategorySource = 'none';
 
-    if (keptByUser) {
-      choice = { category: kept.category, subcategory: kept.subcategory };
+    if (previous) {
+      choice = { category: previous.category, subcategory: previous.subcategory };
       categorySource = 'user';
     } else if (transfer) {
       choice = { category: 'Transfers', subcategory: 'Transfers' };
@@ -337,6 +467,8 @@ export function buildBankTransactions(
       categorySource,
       needsReview: bankRowNeedsReview(type, categorySource, row.pfcConfidence),
       pending: row.pending || undefined,
+      providerTransactionId: row.providerTransactionId ?? null,
+      accountMask: row.accountMask ?? null,
     };
   });
 }

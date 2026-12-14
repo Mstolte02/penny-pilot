@@ -24,6 +24,9 @@ import { rememberedMerchantChoice, type MerchantChoice } from '@/services/mercha
  * v2 holds amount splits; guesses saved before amounts were sent are asked again.
  */
 const AI_GUESSES_KEY = 'penny:aiMerchantGuesses:v2';
+/** Merchants per request, and requests at once. 12 merchants take about 2 seconds. */
+const AI_BATCH_SIZE = 12;
+const AI_PARALLEL = 4;
 
 async function loadSavedGuesses(): Promise<Record<string, AiGuess>> {
   try {
@@ -115,13 +118,35 @@ export function BatchReviewModal({
     for (const entry of fresh) askedKeys.current.add(entry.key);
     setAsking(true);
     setAiNote(null);
-    const keyByName = new Map(fresh.map((entry) => [entry.merchant.trim().toLowerCase(), entry.key]));
-    categorizationService
-      .guessMerchants(
-        fresh.map(({ key: _key, ...entry }) => entry),
-        categoryOptions.filter((option) => option.category !== 'Income')
-      )
-      .then(async (guesses) => {
+    const categories = categoryOptions.filter((option) => option.category !== 'Income');
+
+    // Small batches finish well inside the function's 10-second limit. A few run at
+    // once, biggest merchants first, and each batch's answers show as soon as they land.
+    const batches: (typeof fresh)[] = [];
+    for (let start = 0; start < fresh.length; start += AI_BATCH_SIZE) {
+      batches.push(fresh.slice(start, start + AI_BATCH_SIZE));
+    }
+    let saving = Promise.resolve();
+    let failed = 0;
+    const askBatch = async (batch: typeof fresh) => {
+      const keyByName = new Map(batch.map((entry) => [entry.merchant.trim().toLowerCase(), entry.key]));
+      const send = () =>
+        categorizationService.guessMerchants(
+          batch.map(({ key: _key, ...entry }) => entry),
+          categories
+        );
+      let guesses;
+      try {
+        guesses = await send();
+      } catch {
+        try {
+          guesses = await send();
+        } catch {
+          failed += batch.length;
+          return;
+        }
+      }
+      saving = saving.then(async () => {
         const saved = await loadSavedGuesses();
         for (const guess of guesses) {
           const key = keyByName.get(guess.merchant.trim().toLowerCase());
@@ -129,11 +154,16 @@ export function BatchReviewModal({
         }
         await AsyncStorage.setItem(AI_GUESSES_KEY, JSON.stringify(saved));
         setAiGuesses(saved);
-      })
-      .catch((error: unknown) => {
-        setAiNote(error instanceof Error ? error.message : 'Penny could not guess right now.');
-      })
-      .finally(() => setAsking(false));
+      });
+      await saving;
+    };
+    const worker = async () => {
+      for (let batch = batches.shift(); batch; batch = batches.shift()) await askBatch(batch);
+    };
+    void Promise.all(Array.from({ length: AI_PARALLEL }, worker)).finally(() => {
+      if (failed > 0) setAiNote(`Penny could not guess ${failed} merchants right now. Sort those by hand.`);
+      setAsking(false);
+    });
   }, [visible, asking, toAsk, categoryOptions]);
 
   const choiceFor = (group: ReviewGroup): MerchantChoice | null => picked[group.key] ?? group.suggestion;

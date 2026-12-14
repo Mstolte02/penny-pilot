@@ -2,7 +2,8 @@
 
 **For:** Mark Stolte
 **Purpose:** Close the open risk-register item "MFA not confirmed enabled on
-GitHub/Supabase/Plaid/Google admin dashboards" ([risk-assessment-process.md](../risk-assessment-process.md)),
+GitHub/Supabase/Plaid/Google admin dashboards" (the backend moved from Supabase to Nhost in
+November 2026, so this now covers Nhost) ([risk-assessment-process.md](../risk-assessment-process.md)),
 and produce evidence screenshots for Plaid questionnaire Q4.
 
 **Before you start:** install an authenticator app on your phone if you don't have one —
@@ -13,7 +14,7 @@ SIM-swap attacks. **Save the recovery codes each vendor shows you** — put them
 password manager, not a screenshot folder. Without them, losing your phone can lock you
 out of the account permanently.
 
-Estimated total time: ~20 minutes for all five.
+Estimated total time: ~25 minutes for all six.
 
 ---
 
@@ -29,21 +30,22 @@ Estimated total time: ~20 minutes for all five.
 **Evidence screenshot:** the same settings page after setup, showing
 "Two-factor authentication · Enabled". Crop out recovery codes if visible.
 
-## 2. Supabase (database, auth, Edge Function secrets — highest priority)
+## 2. Nhost (database, Hasura, Auth, Function secrets — highest priority)
 
-This account can read every user's data and the Plaid token-encryption key, so if you only
-do one today, do this one.
+This account can read every user's data, the Hasura admin secret, and the Plaid
+token-encryption key. If you only do one today, do this one.
 
-1. Go to <https://supabase.com/dashboard/account/security> (Account → Security).
-2. Under **Multi-factor authentication**, click **Add authenticator app** (Supabase calls
-   it an "MFA factor").
-3. Scan the QR code, enter the code, and name the factor (e.g., "Mark's phone").
-4. If you signed up for Supabase via GitHub OAuth rather than email/password, your
-   Supabase login is only as strong as your GitHub login — step 1 above then protects
-   this too, but still add the Supabase-level factor; it applies to dashboard actions
-   independently.
+1. Sign in at <https://app.nhost.io> and open your account settings.
+2. If the account settings offer an MFA factor, turn it on with your authenticator app.
+3. Store any recovery codes in your password manager.
+4. If you sign in to Nhost with GitHub, your Nhost login is only as strong as your GitHub
+   login. Step 1 above then protects it too.
 
-**Evidence screenshot:** the Security page showing the enrolled MFA factor.
+TODO(owner): confirm which MFA option the Nhost dashboard offers (its own factor, or only
+GitHub sign-in), and write the exact steps here.
+
+**Evidence screenshot:** the Nhost account page that shows MFA on, or the GitHub sign-in
+method plus the GitHub 2FA screenshot from step 1.
 
 ## 3. Plaid dashboard (bank-data API credentials)
 
@@ -82,6 +84,21 @@ counts as critical even though it holds no user data.
 3. Save the recovery codes.
 
 **Evidence screenshot:** the settings section showing 2FA enabled.
+
+## 6. Anthropic Console (AI categorization API key)
+
+This account holds `ANTHROPIC_API_KEY`, which the `categorize-merchants` Function uses.
+Merchant names and rounded amounts go to Anthropic through that key.
+
+1. Sign in at <https://console.anthropic.com>.
+2. If you sign in with Google, step 4 above protects this account. If the console offers
+   its own MFA factor, turn it on with your authenticator app.
+
+TODO(owner): confirm which MFA option the Anthropic Console offers, and write the exact
+steps here.
+
+**Evidence screenshot:** the account page that shows MFA on, or the Google sign-in method
+plus the Google 2-Step Verification screenshot from step 4.
 
 ## Apple ID (already enforced)
 

@@ -1,7 +1,7 @@
 # End-of-Life (EOL) Software Management
 
 **Owner:** Mark Stolte, Founder — markstolte02@gmail.com
-**Last reviewed:** 2026-07-19
+**Last reviewed:** 2026-12-13
 **Stage:** Pre-launch / active development
 
 ## Purpose
@@ -22,7 +22,8 @@ small and almost entirely managed platforms, which keeps this tractable for a so
 ## Software inventory and EOL posture
 
 Penny Pilot runs no self-managed servers or operating systems — the runtime is fully
-managed (Supabase for the backend, Apple/Google for the OS, Expo/EAS for builds). The EOL
+managed (Nhost for the backend, Vercel for the web app, Apple/Google for the OS, Expo/EAS
+for builds). The EOL
 concerns are therefore the SDK/runtime versions the app pins and the managed platforms it
 builds on.
 
@@ -33,8 +34,12 @@ builds on.
 | React | 19.x | Upstream React release line | React release notes |
 | Node.js (build/CI toolchain) | Active LTS | Node LTS schedule (each major EOL ~30 months) | nodejs.org release schedule at each toolchain review |
 | TypeScript | ~6.0 | Rolling; no long-term EOL risk | Upgraded opportunistically |
-| Supabase (Postgres + Auth + Edge Functions) | Managed | Supabase manages Postgres major-version upgrades and Deno runtime lifecycle | Supabase dashboard upgrade notices & changelog |
-| Deno (Edge Functions runtime) | Managed by Supabase | Supabase-managed | Supabase advisories |
+| Nhost Postgres | 18.7 (`nhost/nhost.toml`) | Nhost hosts it; the version is pinned in `nhost.toml`, so Penny Pilot chooses when to upgrade | Nhost dashboard upgrade notices & changelog; PostgreSQL versioning policy |
+| Hasura GraphQL Engine | v2.48.10-ce (`nhost/nhost.toml`) | Pinned in `nhost.toml`; upgraded by changing the pin | Nhost and Hasura release notes |
+| Nhost Auth | 0.54.0 (`nhost/nhost.toml`) | Pinned in `nhost.toml`; upgraded by changing the pin | Nhost release notes |
+| Nhost Functions runtime (Node.js) | 24 (`[functions.node]` in `nhost/nhost.toml`) | Node LTS schedule; Nhost decides which Node majors it offers | nodejs.org release schedule and Nhost notices |
+| `@nhost/nhost-js` (client SDK) | ^4.10.0 (`package.json`) | Nhost SDK releases | Nhost release notes, at each dependency review |
+| `@anthropic-ai/sdk` (used by the `categorize-merchants` function) | ^1.20.0 (`package.json`) | Anthropic SDK releases; Anthropic retires model ids on a published schedule | Anthropic release notes and model deprecation notices |
 | Plaid API | Current | Plaid versions its API and announces deprecations | Plaid API changelog / deprecation emails |
 | Apple iOS / Google Android (min & target) | Set in `app.json` / EAS | Apple/Google enforce minimum-SDK deadlines for store submissions | Reviewed at each App Store / Play submission |
 | `xlsx` (SheetJS, CDN-pinned 0.20.3) | 0.20.3 | Community/vendor releases; pinned to a fixed known-good version | Watched via SheetJS advisories; already upgraded once for two high-severity CVEs |
@@ -51,10 +56,11 @@ builds on.
    upgrade cannot land before EOL, the exposure is recorded as a time-boxed accepted risk
    per the [Information Security Policy](information-security-policy.md#exceptions) with a
    firm remediation date.
-4. **Managed-platform reliance.** For Supabase-managed components (Postgres, Deno),
-   penny Pilot's responsibility is to apply offered major-version upgrades within one review
-   cycle of their availability rather than deferring indefinitely; Supabase owns the
-   underlying patching.
+4. **Managed-platform reliance.** Nhost hosts Postgres, Hasura, Auth, and the Functions
+   runtime, but `nhost/nhost.toml` pins their versions. Penny Pilot's responsibility is to
+   move each pin to a supported version within one review cycle of an upgrade notice,
+   rather than deferring indefinitely. Nhost owns the patching of the hosts under those
+   services.
 5. **Store minimums.** Apple/Google minimum-SDK deadlines are treated as hard EOL dates for
    the corresponding build configuration and are handled at the submission that precedes the
    deadline.

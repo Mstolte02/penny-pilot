@@ -1,7 +1,7 @@
 # Security Policy
 
-Penny Pilot is a personal finance app that connects to Plaid (bank data) and Supabase
-(auth/database/backend functions). This file is what GitHub surfaces under the repository's
+Penny Pilot is a personal finance app that connects to Plaid (bank data) and Nhost
+(Postgres, Hasura GraphQL, Auth, and Functions). This file is what GitHub surfaces under the repository's
 **Security** tab. The full policy set — access control, encryption standards, incident
 response, vendor risk, and more — lives in [`docs/security/`](../docs/security/README.md)
 and is reviewed at minimum annually (see
@@ -31,8 +31,8 @@ today; the practical targets used internally are documented in
 You'll get an acknowledgment as soon as the report is seen, and a real update once it's
 triaged — not silence.
 
-Please do not test for vulnerabilities against real user accounts or production Plaid/
-Supabase data; use a Sandbox Plaid item and your own test account.
+Please do not test for vulnerabilities against real user accounts or production Plaid or
+Nhost data; use a Sandbox Plaid item and your own test account.
 
 ## Supported versions
 
@@ -43,9 +43,10 @@ that don't require a native rebuild).
 
 ## Scope
 
-In scope: this repository's application code, Supabase Edge Functions
-(`supabase/functions/`), and database migrations (`supabase/migrations/`). Out of scope:
-vulnerabilities in Plaid's, Supabase's, Apple's, or Google's own platforms — please report
+In scope: this repository's application code, Nhost Functions (`functions/`), database
+migrations (`nhost/migrations/`), Hasura permissions (`nhost/metadata/`), and Nhost
+configuration (`nhost/nhost.toml`). Out of scope: vulnerabilities in Plaid's, Nhost's,
+Anthropic's, Apple's, or Google's own platforms — please report
 those directly to the vendor (see
 [`docs/security/vendor-risk-management.md`](../docs/security/vendor-risk-management.md)
 for the full vendor list).

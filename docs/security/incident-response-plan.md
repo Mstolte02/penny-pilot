@@ -1,7 +1,7 @@
 # Incident Response Plan
 
 **Owner:** Mark Stolte, Founder — markstolte02@gmail.com
-**Last reviewed:** 2026-07-05
+**Last reviewed:** 2026-12-13
 **Stage:** Pre-launch / active development
 **Incident contact:** markstolte02@gmail.com
 
@@ -14,11 +14,12 @@ in response, so that a response doesn't have to be improvised from scratch under
 
 - Unauthorized access to, or exfiltration of, any Restricted or Confidential-tier data as
   defined in [Data Classification & Handling](data-classification-handling.md) — most
-  importantly, Plaid access tokens, transaction data, or Supabase session tokens.
+  importantly, Plaid access tokens, transaction data, or Nhost session tokens.
 - Compromise of any operator/admin account listed in the
-  [Access Control Policy](access-control-policy.md) table (GitHub, Supabase, Plaid, Apple
-  Developer, Google Cloud/Play Console, Expo/EAS).
-- Suspected compromise of the Plaid token-encryption key or the Supabase service-role key.
+  [Access Control Policy](access-control-policy.md) table (GitHub, Nhost, Plaid, Apple
+  Developer, Google Cloud/Play Console, Expo/EAS, Anthropic).
+- Suspected compromise of the Plaid token-encryption key, the Hasura admin secret, or the
+  Anthropic API key.
 - A vulnerability that is confirmed to have been actively exploited (as opposed to merely
   discovered — see [Vulnerability Management](vulnerability-management.md) for the
   non-exploited case).
@@ -32,41 +33,48 @@ in response, so that a response doesn't have to be improvised from scratch under
 
 - Confirm the scope: which system, which data tier, which users (if any) are affected.
 - If a **Plaid access token or the token-encryption key** is suspected compromised:
-  rotate `PLAID_TOKEN_ENCRYPTION_KEY` immediately via `supabase secrets set
-  PLAID_TOKEN_ENCRYPTION_KEY=<new value>`. Note that rotating the key without re-encrypting
-  existing rows makes existing `access_token_ciphertext` values undecryptable — the
-  practical response is to also call Plaid's `/item/remove` for affected items and prompt
-  affected users to re-link, rather than attempt in-place re-encryption under incident
-  pressure.
-- If the **Supabase service-role key** is suspected compromised: rotate it from the
-  Supabase dashboard immediately; this key is only ever used server-side in Edge Functions,
-  so rotating it and redeploying functions with the new value fully contains this vector.
-- If an **operator/admin account** (GitHub, Supabase, Plaid, Apple, Google, Expo) is
-  suspected compromised: revoke its active sessions, rotate its password, and review its
+  rotate `PLAID_TOKEN_ENCRYPTION_KEY` in the Nhost dashboard (**Settings → Secrets**), then
+  redeploy so Functions get the new value (`[[global.environment]]` in `nhost/nhost.toml`).
+  A new key cannot decrypt the old `access_token_ciphertext` values, and `/item/remove`
+  needs the plaintext token. So call Plaid's `/item/remove` for affected items with the old
+  key first, then rotate. Prompt affected users to re-link. Do not try in-place
+  re-encryption under incident pressure.
+- If the **Hasura admin secret** is suspected compromised: change
+  `HASURA_GRAPHQL_ADMIN_SECRET` in **Settings → Secrets** and redeploy. Only Hasura and the
+  Functions (as `NHOST_ADMIN_SECRET`) use it, so a new value and a redeploy contain this
+  vector. TODO(owner): confirm that Nhost passes the new value to Functions as
+  `NHOST_ADMIN_SECRET` after the redeploy.
+- If the **Anthropic API key** is suspected compromised: revoke it in the Anthropic
+  Console, create a new key, set it as `ANTHROPIC_API_KEY` in **Settings → Secrets**, and
+  redeploy.
+- If an **operator/admin account** (GitHub, Nhost, Plaid, Apple, Google, Expo, Anthropic)
+  is suspected compromised: revoke its active sessions, rotate its password, and review its
   audit log (where the vendor provides one) for unauthorized changes.
-- If a **Supabase session token** is suspected compromised for a specific user: that
-  session can be revoked from the Supabase Auth dashboard; the user should be prompted to
-  re-authenticate.
+- If an **Nhost session token** is suspected compromised for a specific user: revoke that
+  user's refresh tokens (the `auth.refresh_tokens` rows for that user) or disable the user
+  in the Nhost dashboard (**Auth → Users**). An access token that is already issued stays
+  valid until it expires, which is at most 15 minutes. Prompt the user to sign in again.
+  TODO(owner): confirm the exact Nhost dashboard control for this.
 
 ### 2. Eradicate
 
 Remove the root cause — patch the vulnerability, revoke the compromised credential
-permanently (not just rotate), or close the misconfiguration (e.g., a Row Level Security
-policy gap).
+permanently (not just rotate), or close the misconfiguration (e.g., a gap in a Hasura
+`user` role permission in `nhost/metadata`).
 
 ### 3. Recover
 
-Restore normal operation: redeploy Edge Functions with rotated secrets, confirm RLS
-policies are intact, confirm Plaid items affected users need to re-link are surfaced to
+Restore normal operation: redeploy Nhost Functions with rotated secrets, confirm the
+deployed Hasura permissions match `nhost/metadata`, confirm Plaid items affected users need to re-link are surfaced to
 them in-app rather than silently failing.
 
 ### 4. Notify
 
 - **Users:** if the incident exposed Restricted or Confidential-tier data belonging to
-  identifiable users, they are notified directly (email, using the address Supabase Auth
+  identifiable users, they are notified directly (email, using the address Nhost Auth
   already has for them) describing what happened, what data was involved, and what action
   they should take (e.g., re-link their bank).
-- **Vendors:** Plaid and Supabase are notified if the incident involves their systems or
+- **Vendors:** Plaid, Nhost, and Anthropic are notified if the incident involves their systems or
   credentials they issued, since they may have their own obligations or mitigations.
 - **Legal/regulatory:** once Penny Pilot has real users, applicable breach-notification
   law (state-level in the U.S., and any jurisdiction-specific requirement for users

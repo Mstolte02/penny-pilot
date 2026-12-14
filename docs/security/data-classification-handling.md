@@ -1,7 +1,7 @@
 # Data Classification & Handling
 
 **Owner:** Mark Stolte, Founder — markstolte02@gmail.com
-**Last reviewed:** 2026-07-05
+**Last reviewed:** 2026-12-13
 **Stage:** Pre-launch / active development
 
 ## Purpose
@@ -22,14 +22,16 @@ stores today into those tiers, and states the handling rule for each tier.
 
 | Data | Tier | Where it lives | Notes |
 |---|---|---|---|
-| Plaid access tokens | **Restricted** | `plaid_items.access_token_ciphertext` (Supabase Postgres) | Application-layer AES-256-GCM encrypted; see [Encryption Standards](encryption-standards.md). Never sent to the client. |
-| Supabase session tokens | **Restricted** | Device secure storage (Keychain/Keystore via `expo-secure-store`) | Grants API access as the user; treated like a credential. |
+| Plaid access tokens | **Restricted** | `plaid_items.access_token_ciphertext` (Nhost Postgres) | Application-layer AES-256-GCM encrypted; see [Encryption Standards](encryption-standards.md). Never sent to the client. The Hasura `user` role cannot read this column. |
+| Nhost session tokens | **Restricted** | Device secure storage (Keychain/Keystore via `expo-secure-store`); `localStorage` on web | Grants API access as the user; treated like a credential. Access token expires after 15 minutes, refresh token after 30 days. |
+| Server secrets (Plaid secret, token-encryption key, Anthropic API key, Hasura admin secret) | **Restricted** | Nhost secrets, passed only to Nhost Functions | Never in the app, in Vercel, or in git. |
 | Bank account numbers/routing | **Restricted** | Not stored by Penny Pilot at all | Plaid Link collects bank credentials directly with the institution; Penny Pilot never receives or stores raw account/routing numbers or bank login credentials. |
 | Bank account balances, mask, institution name | **Confidential** | `bank_accounts` table | Needed for the product's core budgeting/forecasting features. |
 | Transaction detail (merchant, amount, date, category) | **Confidential** | `transactions` table, or on-device only in `mock`/local-import mode | The core financial data of the product. |
 | User email, display name | **Confidential** | `profiles` table (populated from the OAuth provider) | Minimal — Penny Pilot does not request additional profile scopes beyond what Apple/Google provide by default. |
 | Merchant categorization rules, budget/goal configuration | **Confidential** | `merchant_rules`, `budgets`, `budget_lines`, `goals` tables | Reveals spending habits and financial goals even without raw transactions. |
-| Locally-imported CSV/XLS bank exports (no-link path) | **Confidential** | Parsed on-device (`src/services/csv-import.ts`); persisted locally unless the user is in `supabase` mode | Chosen by users who don't want to link a bank account at all; handling should be at least as protective as synced data, not less. |
+| Locally-imported CSV/XLS bank exports (no-link path) | **Confidential** | Parsed on-device (`src/services/csv-import.ts`); persisted locally, and in `user_app_state` when the user is signed in to `nhost` mode | Chosen by users who don't want to link a bank account at all; handling should be at least as protective as synced data, not less. |
+| Merchant names, rounded amounts, bank category, and the user's category list sent for AI category guesses | **Confidential** | Sent by the `categorize-merchants` Nhost Function to Anthropic's API; the guess is saved in the user's own data | No dates, account details, names, or email addresses are sent. See [Vendor Risk Management](vendor-risk-management.md). |
 | Aggregated/anonymized categorization patterns | **Internal** | Not currently collected | `docs/technical-architecture.md` lists this as an open question. Until a specific anonymization approach and disclosure are defined and shipped, no cross-user learning happens, and none should. |
 | App Store listing, marketing site, README | **Public** | GitHub, App Store Connect, Play Console | No handling restriction. |
 
@@ -45,10 +47,11 @@ updated before that ships.)
 
 - **Restricted:** Encrypted at rest with an application-layer key the client never
   receives; never logged (see [Logging & Monitoring](logging-monitoring.md)); access
-  limited to backend Edge Functions and the row's owning user via RLS; deleted when the
-  corresponding Plaid item is removed or the account is deleted.
-- **Confidential:** Protected by Supabase Row Level Security scoped to `auth.uid()`
-  (`supabase/migrations/0001_initial_schema.sql`); transmitted only over TLS; retained for
+  limited to Nhost Functions (the Hasura `user` role cannot read the ciphertext column);
+  deleted when the corresponding Plaid item is removed or the account is deleted.
+- **Confidential:** Protected by Hasura permissions that scope each row to
+  `user_id = X-Hasura-User-Id` (`nhost/metadata/databases/default/tables/`); transmitted
+  only over TLS; retained for
   as long as the user's account exists, deleted on account deletion (see
   [Business Continuity & Disaster Recovery](business-continuity-disaster-recovery.md) for
   backup-retention interaction).
@@ -58,10 +61,12 @@ updated before that ships.)
 
 ## Retention and deletion
 
-Deleting a user's `profiles` row cascades to every dependent table (`setup_preferences`,
-`plaid_items`, `bank_accounts`, `categories`, `subcategories`, `transactions`,
-`merchant_rules`, `budgets`, `budget_lines`, `goals`, `forecast_snapshots`, `entitlements`)
-via `on delete cascade` foreign keys in the schema. Account deletion should also trigger a
-Plaid `/item/remove` call so the underlying bank connection is revoked at Plaid, not just
-locally deleted — this is a product requirement to track before general availability, not
-yet implemented as of this review.
+Deleting a user's `auth.users` row cascades to `profiles`. Deleting the `profiles` row
+cascades to every dependent table (`setup_preferences`, `plaid_items`, `bank_accounts`,
+`categories`, `subcategories`, `transactions`, `merchant_rules`, `budgets`, `budget_lines`,
+`goals`, `forecast_snapshots`, `entitlements`, `user_consents`, `user_app_state`) via
+`on delete cascade` foreign keys in the schema
+(`nhost/migrations/default/1733356800000_penny_pilot_schema/up.sql`). The
+`delete-account` Nhost Function calls Plaid `/item/remove` for each Item first, so the
+bank connection is revoked at Plaid, not just deleted here. See
+[Data Retention & Deletion](data-retention-deletion.md).

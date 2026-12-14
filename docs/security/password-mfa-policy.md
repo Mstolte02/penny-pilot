@@ -1,7 +1,7 @@
 # Password & MFA Policy
 
 **Owner:** Mark Stolte, Founder — markstolte02@gmail.com
-**Last reviewed:** 2026-07-05
+**Last reviewed:** 2026-12-13
 **Stage:** Pre-launch / active development
 
 ## Purpose
@@ -12,11 +12,19 @@ since they work differently.
 
 ## End-user authentication
 
-Penny Pilot **does not implement its own password store**. There is no `password` column,
-no password hashing routine, and no "forgot password" flow in this codebase. Sign-in is
-delegated entirely to Supabase Auth, configured with Apple and Google as the only providers
-(`docs/auth-provider-setup.md`), using the OAuth PKCE flow
-(`src/services/supabase-client.ts`).
+Penny Pilot **does not implement its own password store**. The app has no password screen,
+no password hashing routine, and no "forgot password" flow. Sign-in goes through Nhost
+Auth. The app offers Apple and Google as the only providers (`nhost/nhost.toml`,
+`docs/nhost-setup.md`) and uses the OAuth PKCE flow (`src/services/nhost-services.ts`,
+`src/services/nhost-client.ts`).
+
+Nhost Auth owns the `auth.users` table, and that table has a `password_hash` column. Penny
+Pilot does not write to it. `nhost/nhost.toml` keeps an `emailPassword` section (minimum
+length 9, email verification required) and `signUp.enabled = true`. The intended state is
+`hibpEnabled = true` (breach-list check). Anonymous, passwordless email, SMS, email OTP,
+and WebAuthn sign-in are off. TODO(owner): confirm that email-and-password sign-up is not
+open to real users, or turn it off in Nhost. The app has no screen for it, but the config
+does not show it as disabled.
 
 Practical consequences:
 
@@ -28,22 +36,27 @@ Practical consequences:
   enabled on their Apple ID or Google account gets that protection on their Penny Pilot
   sign-in automatically, with no additional configuration in this app. Penny Pilot cannot
   weaken or bypass a user's Apple/Google MFA.
-- The session token Supabase issues after sign-in is stored via `expo-secure-store` (iOS
-  Keychain / Android Keystore) on native platforms. On the web build, it falls back to
-  `localStorage` — this fallback exists only for local development/preview convenience and
-  is a known, accepted limitation of the web target, not the production auth path (the
-  shipped app is native).
-- Session refresh is automatic (`autoRefreshToken: true`) and Penny Pilot does not persist
-  the underlying Apple/Google credential — only the Supabase-issued session.
+- Nhost Auth has its own TOTP MFA. It is off (`[auth.totp] enabled = false` in
+  `nhost/nhost.toml`). Penny Pilot does not add a first-party MFA factor.
+- The session that Nhost Auth issues after sign-in is stored with `expo-secure-store` (iOS
+  Keychain / Android Keystore) on native platforms (`src/services/nhost-client.ts`). The
+  web build stores it in `localStorage`. The web build is deployed to `penny-pilot.net`, so
+  this is a known, accepted limitation of the web target.
+- Access tokens expire after 15 minutes. Refresh tokens expire after 30 days. Penny Pilot
+  does not persist the underlying Apple/Google credential, only the Nhost session.
+- Nhost Auth limits sign-in attempts: 10 per 5 minutes for brute-force protection, 10
+  sign-ups per 5 minutes, and 100 requests per minute overall (`[auth.rateLimit]`). The
+  intended state also sets `concealErrors = true` and turns Gravatar off.
 
-If Penny Pilot ever adds email/password sign-in as an option, this policy must be updated
+If Penny Pilot ever offers email/password sign-in in the app, this policy must be updated
 first to define a password policy (minimum length, breach-list check, hashing algorithm)
 and to require MFA enrollment, before that flow ships.
 
 ## Operator/admin account requirements
 
 Every system listed in the [Access Control Policy](access-control-policy.md) table (GitHub,
-Supabase, Plaid, Apple Developer, Google Cloud/Play Console, Expo/EAS) must have:
+Nhost, Plaid, Apple Developer, Google Cloud/Play Console, Expo/EAS, Anthropic Console) must
+have:
 
 - A unique, randomly generated password stored in a password manager — no reused or
   human-memorable passwords for these accounts.
@@ -53,11 +66,13 @@ Supabase, Plaid, Apple Developer, Google Cloud/Play Console, Expo/EAS) must have
 | System | MFA required | Status |
 |---|---|---|
 | GitHub | Yes | Founder-managed; verify enrollment at each policy review. |
-| Supabase dashboard | Yes | Founder-managed; verify enrollment at each policy review. |
+| Nhost dashboard | Yes | Founder-managed. TODO(owner): confirm MFA is on for the Nhost account. It replaced Supabase in November 2026. |
 | Plaid dashboard | Yes | Founder-managed; verify enrollment at each policy review. |
 | Apple Developer / App Store Connect | Yes (Apple ID 2FA is mandatory) | Enforced by Apple. |
 | Google Cloud / Play Console | Yes | Founder-managed; verify enrollment at each policy review. |
 | Expo/EAS | Yes | Founder-managed; verify enrollment at each policy review. |
+| Vercel (hosts `penny-pilot.net`) | Yes | Founder-managed. TODO(owner): confirm MFA is on for the Vercel account. |
+| Anthropic Console (holds `ANTHROPIC_API_KEY`) | Yes | Founder-managed. TODO(owner): confirm MFA is on for the Anthropic account. |
 
 "Founder-managed" statuses above are self-attested rather than independently audited, which
 is appropriate for a one-person team; this table is re-verified at each policy review (see

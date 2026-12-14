@@ -1,7 +1,7 @@
 # Employee Offboarding
 
 **Owner:** Mark Stolte, Founder — markstolte02@gmail.com
-**Last reviewed:** 2026-07-05
+**Last reviewed:** 2026-12-13
 **Stage:** Pre-launch / active development
 
 ## Current status: not yet applicable
@@ -14,24 +14,29 @@ needed, so that the checklist exists and is not improvised the first time someon
 ## When this applies
 
 This policy takes effect the moment anyone other than the founder is granted access to any
-of: the GitHub repository, the Supabase project, the Plaid dashboard, Apple Developer
-Program / App Store Connect, Google Cloud Console / Play Console, the Expo/EAS account, or
-any password-manager vault holding Penny Pilot credentials.
+of: the GitHub repository, the Nhost project, the Plaid dashboard, Apple Developer
+Program / App Store Connect, Google Cloud Console / Play Console, the Expo/EAS account, the
+Vercel project, the Anthropic Console, or any password-manager vault holding Penny Pilot
+credentials.
 
 ## Offboarding checklist (to execute on a departing person's last day, or immediately upon
 involuntary termination)
 
 - [ ] **GitHub:** remove from the organization/repository; revoke any personal access
       tokens or SSH keys they registered.
-- [ ] **Supabase:** remove as a project member; if they ever had access to the
-      service-role key or Edge Function secrets, rotate those secrets (service-role key,
-      `PLAID_TOKEN_ENCRYPTION_KEY`, `PLAID_CLIENT_ID`/`PLAID_SECRET`) rather than relying on
+- [ ] **Nhost:** remove as a project or workspace member. If they ever had access to the
+      Nhost secrets or the Hasura admin secret, rotate those secrets
+      (`HASURA_GRAPHQL_ADMIN_SECRET`, `PLAID_TOKEN_ENCRYPTION_KEY`,
+      `PLAID_CLIENT_ID`/`PLAID_SECRET`, `ANTHROPIC_API_KEY`) rather than relying on
       account removal alone, since a copied secret isn't revoked by removing dashboard
-      access.
+      access. A new `PLAID_TOKEN_ENCRYPTION_KEY` cannot read the stored tokens. Follow the
+      key steps in the [Incident Response Plan](incident-response-plan.md).
 - [ ] **Plaid dashboard:** remove as a team member.
 - [ ] **Apple Developer Program / App Store Connect:** remove from the team.
 - [ ] **Google Cloud Console / Play Console:** remove IAM/team access.
 - [ ] **Expo/EAS:** remove from the account/organization.
+- [ ] **Vercel:** remove from the team.
+- [ ] **Anthropic Console:** remove from the organization; revoke any API key they made.
 - [ ] **Password manager:** revoke vault access; rotate any credential they could have
       viewed even if not actively used (shared logins should be avoided per
       [Access Control Policy](access-control-policy.md), but any that exist must be

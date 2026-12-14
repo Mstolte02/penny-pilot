@@ -31,6 +31,9 @@ import { useTheme } from '@/hooks/use-theme';
 import { planFromLines, useFinance } from '@/services/finance-store';
 import { requestReminderPermission, scheduleCurrentReminders } from '@/services/local-reminders';
 
+/** Panels stay dark navy in light and dark mode, so their light text always reads. */
+const COCKPIT_NAVY = '#1B2742';
+
 const BILL_REMINDERS_KEY = 'penny:billReminders';
 
 function gentleNote(transactions: Parameters<typeof pennyInsights>[0]['transactions'], now: Date) {
@@ -256,7 +259,7 @@ export default function TodayScreen() {
             </Pressable>
           </Card>
         ) : null}
-        <View style={[styles.hero, { backgroundColor: theme.navy }]}>
+        <View style={[styles.hero, { backgroundColor: COCKPIT_NAVY }]}>
           <ThemedText type="small" style={{ color: theme.stitch }}>
             Safe to spend today
           </ThemedText>
@@ -281,7 +284,7 @@ export default function TodayScreen() {
               accessibilityRole="button"
               onPress={() => router.push({ pathname: '/transactions', params: { add: '1' } })}
               style={({ pressed }) => [styles.heroButton, { backgroundColor: theme.brass }, pressed && styles.pressed]}>
-              <ThemedText type="smallBold" style={{ color: theme.navy }}>
+              <ThemedText type="smallBold" style={{ color: COCKPIT_NAVY }}>
                 Log a spend
               </ThemedText>
             </Pressable>

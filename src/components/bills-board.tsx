@@ -8,6 +8,9 @@ import { billsForMonth, type BillLine, type BillTransaction, type MonthBill } fr
 import { formatMoney } from '@/domain/mobile-finance';
 import { useTheme } from '@/hooks/use-theme';
 
+/** Panels stay dark navy in light and dark mode, so their light text always reads. */
+const COCKPIT_NAVY = '#1B2742';
+
 type IconName = keyof typeof Ionicons.glyphMap;
 
 const ICONS: [RegExp, IconName][] = [
@@ -133,7 +136,7 @@ export function BillsBoard({
 
   return (
     <View style={styles.board}>
-      <View style={[styles.panel, { backgroundColor: theme.navy }]}>
+      <View style={[styles.panel, { backgroundColor: COCKPIT_NAVY }]}>
         <View style={styles.panelTop}>
           <View>
             <ThemedText type="small" style={{ color: theme.stitch }}>
@@ -169,10 +172,10 @@ export function BillsBoard({
                 onPress={() => setPickedDay(picked ? null : day)}
                 accessibilityLabel={`${monthShort} ${day}${dueDays.has(day) ? ', bill due' : ''}`}
                 style={[styles.day, picked && { backgroundColor: theme.brass }]}>
-                <ThemedText type="small" style={{ color: picked ? theme.navy : '#E8E1D4' }}>
+                <ThemedText type="small" style={{ color: picked ? COCKPIT_NAVY : '#E8E1D4' }}>
                   {day}
                 </ThemedText>
-                <View style={[styles.dot, dueDays.has(day) && { backgroundColor: picked ? theme.navy : theme.stitch }]} />
+                <View style={[styles.dot, dueDays.has(day) && { backgroundColor: picked ? COCKPIT_NAVY : theme.stitch }]} />
               </Pressable>
             );
           })}

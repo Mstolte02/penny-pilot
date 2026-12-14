@@ -8,6 +8,9 @@ import { formatMoney, monthKey } from '@/domain/mobile-finance';
 import { useTheme } from '@/hooks/use-theme';
 import { lineMatchesTransaction, type PlanLine, type StoredTransaction } from '@/services/finance-store';
 
+/** Panels stay dark navy in light and dark mode, so their light text always reads. */
+const COCKPIT_NAVY = '#1B2742';
+
 export type DetailSection = {
   title: string;
   lines: PlanLine[];
@@ -107,7 +110,7 @@ function DetailBody({
             <Pressable
               key={key}
               onPress={() => setMonth(key)}
-              style={[styles.monthTab, key === month && { backgroundColor: theme.navy }]}>
+              style={[styles.monthTab, key === month && { backgroundColor: COCKPIT_NAVY }]}>
               <ThemedText type="smallBold" style={{ color: key === month ? theme.stitch : theme.textSecondary }}>
                 {monthName(key)}
               </ThemedText>

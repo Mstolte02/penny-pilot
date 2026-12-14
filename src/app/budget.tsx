@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
@@ -69,6 +70,7 @@ import {
 import { useTheme } from '@/hooks/use-theme';
 import {
   forecastLineAmount,
+  lineMatchesTransaction,
   useFinance,
   type ForecastMethod,
   type GoalPlan,
@@ -765,7 +767,7 @@ export default function PlanScreen() {
               <Pressable
                 onPress={() => {
                   if (!editing && !moveMode) {
-                    setDetailSection(section.title);
+                    setOpenSection((current) => (current === section.title ? null : section.title));
                     return;
                   }
                   if (moveMode) {
@@ -792,6 +794,14 @@ export default function PlanScreen() {
                           : `${section.lines.length} ${section.lines.length === 1 ? 'line' : 'lines'}`}
                       </ThemedText>
                     </View>
+                    {!moveMode ? (
+                      <Ionicons
+                        name={openSection === section.title ? 'chevron-up' : 'chevron-down'}
+                        size={20}
+                        color={theme.textSecondary}
+                        accessibilityLabel={openSection === section.title ? 'Close' : 'Open'}
+                      />
+                    ) : null}
                   </View>
                   <LuggageTag color={sectionColor} height={38}>
                     <ThemedText type="section" style={styles.sectionTagValue} numberOfLines={1}>
@@ -804,7 +814,35 @@ export default function PlanScreen() {
                       color={overspent ? theme.danger : sectionColor}
                     />
                   ) : null}
-                  {openSection === section.title && !moveMode ? (
+                  {openSection === section.title && !moveMode && !editing ? (
+                    <View style={styles.lineList}>
+                      {section.lines.map((line) => {
+                        const lineSpent = transactions
+                          .filter((row) => row.date.slice(0, 7) === thisMonth && lineMatchesTransaction(row, line))
+                          .reduce((sum, row) => sum + row.moneyOut, 0);
+                        const over = line.amount > 0 && lineSpent > line.amount;
+                        return (
+                          <View key={line.id} style={[styles.readLine, { borderTopColor: theme.border }]}>
+                            <ThemedText type="small" style={styles.readLineName} numberOfLines={1}>
+                              {line.name}
+                            </ThemedText>
+                            <ThemedText type="small" themeColor={over ? 'danger' : 'textSecondary'}>
+                              {formatMoney(lineSpent)} of {formatMoney(line.amount)}
+                            </ThemedText>
+                          </View>
+                        );
+                      })}
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => setDetailSection(section.title)}
+                        hitSlop={6}>
+                        <ThemedText type="smallBold" style={{ color: theme.primary }}>
+                          See the charges
+                        </ThemedText>
+                      </Pressable>
+                    </View>
+                  ) : null}
+                  {openSection === section.title && !moveMode && editing ? (
                     <View style={styles.lineList}>
                       {section.lines.map((line) => (
                         <View key={line.id} style={[styles.lineRow, { borderTopColor: theme.border }]}>
@@ -1264,6 +1302,16 @@ const styles = StyleSheet.create({
   body: {
     gap: Spacing.three,
     paddingBottom: PANEL_BOTTOM_INSET,
+  },
+  readLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderTopWidth: 1,
+    paddingTop: Spacing.two,
+  },
+  readLineName: {
+    flex: 1,
   },
   editRow: {
     flexDirection: 'row',

@@ -39,6 +39,7 @@ import type {
 import { BankSyncCard } from '@/components/bank-sync-card';
 import { BatchReviewModal, type FiledSnapshot } from '@/components/batch-review';
 import { BillsBoard } from '@/components/bills-board';
+import { detectSubscriptions } from '@/domain/subscriptions';
 import { buildCategoryOptions, categoryPatch, CategoryEditSheet } from '@/components/category-edit-sheet';
 import { FadeInUp } from '@/components/penny-motion';
 import { ThemedText } from '@/components/themed-text';
@@ -55,7 +56,7 @@ import {
   yearlyFromCharges,
   yearlyFromStreams,
 } from '@/domain/set-aside';
-import { formatMoney, monthKey, todayLocal, uniqueMonths } from '@/domain/mobile-finance';
+import { formatMoney, todayLocal } from '@/domain/mobile-finance';
 import { useTheme } from '@/hooks/use-theme';
 import { env } from '@/config/env';
 import { categorizationService, financeDataService } from '@/services';
@@ -64,7 +65,6 @@ import type { ImportPreview } from '@/services/csv-import';
 import {
   lineMatchesTransaction,
   useFinance,
-  type PlanLine,
   type StoredTransaction,
 } from '@/services/finance-store';
 import { importFailureNeedsRebuild, pickImportPreview } from '@/services/import-file';
@@ -86,77 +86,6 @@ function dayLabel(date: string) {
 
 function getErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Can't load transactions right now.";
-}
-
-const NOT_SUBSCRIPTION = /rent|electric|water|internet|insurance|loan|utilit|mortgage|payment/i;
-
-type DetectedSubscription = {
-  id: string;
-  name: string;
-  category: string;
-  subcategory: string | null;
-  monthly: number;
-  inBudget: boolean;
-  firstSeen: string;
-  lastSeen: string;
-  activeAsOf: string;
-  active: boolean;
-};
-
-/**
- * True subscriptions only: a charge that repeats monthly at a steady amount.
- * Rent, utilities, insurance, and loan payments recur too, but they're bills —
- * they're excluded by category and by name.
- */
-function detectSubscriptions(
-  transactions: StoredTransaction[],
-  planLines: PlanLine[]
-): DetectedSubscription[] {
-  const excludedCategories = new Set(['Essentials', 'Debt', 'Income', 'Health', 'Home']);
-  const monthsAvailable = uniqueMonths(transactions).length;
-  const sortedDates = transactions.map((transaction) => transaction.date).sort();
-  const latestDate = sortedDates[sortedDates.length - 1] ?? todayLocal();
-  const latestTime = new Date(`${latestDate}T12:00:00`).getTime();
-  const byItem = new Map<string, { amounts: number[]; months: Set<string>; dates: string[]; sample: StoredTransaction }>();
-
-  for (const transaction of transactions) {
-    if (transaction.type !== 'expense') continue;
-    if (excludedCategories.has(transaction.category)) continue;
-    if (NOT_SUBSCRIPTION.test(transaction.item)) continue;
-    const entry = byItem.get(transaction.item) ?? { amounts: [], months: new Set(), dates: [], sample: transaction };
-    entry.amounts.push(transaction.moneyOut);
-    entry.months.add(monthKey(transaction.date));
-    entry.dates.push(transaction.date);
-    byItem.set(transaction.item, entry);
-  }
-
-  return Array.from(byItem.entries())
-    .filter(([, entry]) => {
-      if (entry.months.size < Math.min(3, monthsAvailable)) return false;
-      const mean = entry.amounts.reduce((sum, value) => sum + value, 0) / entry.amounts.length;
-      const spread = Math.max(...entry.amounts) - Math.min(...entry.amounts);
-      return mean > 0 && spread / mean < 0.1;
-    })
-    .map(([name, entry]) => {
-      const monthly = entry.amounts.reduce((sum, value) => sum + value, 0) / entry.amounts.length;
-      const inBudget = planLines.some((line) => lineMatchesTransaction(entry.sample, line));
-      const dates = [...entry.dates].sort();
-      const lastSeen = dates[dates.length - 1];
-      const daysSinceSeen = (latestTime - new Date(`${lastSeen}T12:00:00`).getTime()) / 86400000;
-      return {
-        id: name,
-        name,
-        category: entry.sample.category,
-        subcategory: entry.sample.subcategory,
-        monthly,
-        inBudget,
-        firstSeen: dates[0],
-        lastSeen,
-        activeAsOf: latestDate,
-        active: daysSinceSeen <= 45,
-      };
-    })
-    .sort((a, b) => b.monthly - a.monthly);
 }
 
 const REVIEW_STOP_WORDS = new Set([
@@ -302,10 +231,20 @@ export default function TransactionsScreen() {
     [plannedExpenses, recurringStreams, storeTransactions]
   );
 
-  const subscriptions = useMemo(
-    () => detectSubscriptions(storeTransactions, planLines),
-    [storeTransactions, planLines]
-  );
+  const subscriptions = useMemo(() => {
+    const fixedLines = planLines.filter((line) => line.type === 'fixed');
+    const real = storeTransactions.filter((row) => row.source !== 'sample');
+    return detectSubscriptions(real, recurringStreams, (row) =>
+      fixedLines.some((line) => lineMatchesTransaction(row as StoredTransaction, line))
+    ).map((subscription) => {
+      const sample = real.find((row) => row.item === subscription.name);
+      return {
+        ...subscription,
+        activeAsOf: subscription.lastSeen,
+        inBudget: sample ? planLines.some((line) => lineMatchesTransaction(sample, line)) : false,
+      };
+    });
+  }, [storeTransactions, planLines, recurringStreams]);
   const activeSubscriptions = subscriptions.filter((subscription) => subscription.active);
   const historicalSubscriptions = subscriptions.filter((subscription) => !subscription.active);
   const visibleSubscriptions = showHistoricalSubscriptions ? historicalSubscriptions : activeSubscriptions;
@@ -313,12 +252,16 @@ export default function TransactionsScreen() {
   const [showAllSubscriptions, setShowAllSubscriptions] = useState(false);
   // Only subscriptions that need a look show on the Bills board; the rest sit behind See all.
   const subscriptionFlags = activeSubscriptions
-    .filter((subscription) => cancelFlags[subscription.id] || !subscription.inBudget)
+    .filter((subscription) => cancelFlags[subscription.id] || subscription.priceRise || !subscription.inBudget)
     .map((subscription) => ({
       id: subscription.id,
       name: subscription.name,
       monthly: subscription.monthly,
-      note: cancelFlags[subscription.id] ? 'You flagged this to cancel' : 'Not in your budget yet',
+      note: cancelFlags[subscription.id]
+        ? 'You flagged this to cancel'
+        : subscription.priceRise
+          ? `Price went up: ${formatMoney(subscription.priceRise.from)} to ${formatMoney(subscription.priceRise.to)}`
+          : 'Not in your budget yet',
     }));
   const categoryOptions = useMemo(
     () => buildCategoryOptions(planLines, storeTransactions),

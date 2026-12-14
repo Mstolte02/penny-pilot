@@ -67,15 +67,5 @@
     "test": "jest --ci --watchAll=false",
     "eas-build-pre-install": "node scripts/check-build-env.js"
   },
-  "jest": {
-    "preset": "jest-expo",
-    "testMatch": [
-      "**/*.test.ts",
-      "**/*-test.ts"
-    ],
-    "moduleNameMapper": {
-      "^@/(.*)$": "<rootDir>/src/$1"
-    }
-  },
   "private": true
 }

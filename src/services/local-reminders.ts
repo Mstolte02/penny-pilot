@@ -149,7 +149,9 @@ export async function scheduleCurrentReminders(input: {
   );
 }
 
-export function listenForReminderOpens(onPath: (path: string) => void) {
+export type ReminderPath = '/' | '/budget' | '/transactions';
+
+export function listenForReminderOpens(onPath: (path: ReminderPath) => void) {
   if (Platform.OS === 'web') return () => {};
   let removed = false;
   let subscription: { remove: () => void } | null = null;

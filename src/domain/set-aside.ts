@@ -25,6 +25,10 @@ function merchantKey(value: string) {
     .trim();
 }
 
+function localDay(now: Date) {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
 function roundMoney(value: number) {
   return Math.round(value * 100) / 100;
 }
@@ -69,9 +73,13 @@ export function yearlyFromCharges(transactions: Charge[], now: Date = new Date()
   }
 
   const items: SetAsideItem[] = [];
-  const today = now.toISOString().slice(0, 10);
+  const today = localDay(now);
   for (const [key, group] of groups) {
     const charges = [...group.charges].sort((a, b) => a.date.localeCompare(b.date));
+    // A merchant you also pay more often (a store, a monthly plan) is not a yearly charge.
+    const days = charges.map((charge) => Date.parse(`${charge.date}T00:00:00Z`));
+    const frequent = days.some((day, index) => index > 0 && Number.isFinite(day) && day - days[index - 1] < 200 * 86_400_000);
+    if (frequent) continue;
     let matched: { date: string; amount: number } | null = null;
     for (let index = 1; index < charges.length; index += 1) {
       const previous = Date.parse(`${charges[index - 1].date}T00:00:00Z`);
@@ -101,12 +109,15 @@ export function plannedSetAsides(
   now: Date = new Date()
 ): SetAsideItem[] {
   const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const today = localDay(now);
   const [nowYear, nowMonth] = month.split('-').map(Number);
   const items: SetAsideItem[] = [];
   for (const expense of expenses) {
     if (!(expense.amount > 0) || !expense.date) continue;
+    // Once the day has come, the purchase itself counts as spending. Holding the
+    // money back as well would count it twice.
+    if (expense.date.slice(0, 10) < today) continue;
     const when = expense.date.slice(0, 7);
-    if (when < month) continue;
     const [year, monthNumber] = when.split('-').map(Number);
     const months = Math.max(1, (year - nowYear) * 12 + (monthNumber - nowMonth) + 1);
     items.push({
@@ -132,6 +143,11 @@ export function mergeSetAsides(streams: SetAsideItem[], charges: SetAsideItem[],
     merged.push(item);
   }
   return merged;
+}
+
+/** Merchants of the yearly costs that are turned on. Their charges come out of the set-aside. */
+export function setAsideMerchants(items: SetAsideItem[], disabledIds: ReadonlySet<string> = new Set()) {
+  return items.filter((item) => item.kind === 'yearly' && !disabledIds.has(item.id)).map((item) => item.name);
 }
 
 export function monthlySetAsideTotal(items: SetAsideItem[], disabledIds: ReadonlySet<string> = new Set()) {

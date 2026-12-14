@@ -1,3 +1,4 @@
+import { isYearlyFrequency, yearlyFromCharges, yearlyFromStreams } from '@/domain/set-aside';
 import { mapPlaidCategory } from '@/services/plaid-category-map';
 
 /**
@@ -93,6 +94,37 @@ function currentMonth(now: Date) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
+function daysIn(month: string) {
+  const [year, monthNumber] = month.split('-').map(Number);
+  return new Date(year, monthNumber, 0).getDate() || 30;
+}
+
+/**
+ * The months to draft from, and what share of a month each one covers.
+ * Closed months count in full. A first month that starts after the first week counts
+ * only for the days it covers. With no closed month, the month in progress counts for
+ * the days gone so far, so part of a month is scaled up to a whole month, not read as one.
+ */
+export function draftMonths(dates: string[], now: Date) {
+  const months = closedMonths(dates, now);
+  const weights = new Map<string, number>();
+  for (const month of months) weights.set(month, 1);
+  const first = months[0];
+  if (first) {
+    const firstDay = dates
+      .filter((date) => monthOf(date) === first)
+      .reduce((min, date) => Math.min(min, Number(date.slice(8, 10)) || 1), 31);
+    if (first === currentMonth(now)) {
+      weights.set(first, Math.min(1, Math.max(1, now.getDate()) / daysIn(first)));
+    } else if (firstDay > 7) {
+      const total = daysIn(first);
+      weights.set(first, (total - firstDay + 1) / total);
+    }
+  }
+  const divisor = [...weights.values()].reduce((sum, weight) => sum + weight, 0);
+  return { months, divisor: divisor > 0 ? divisor : 1 };
+}
+
 /** Full months only, once any exist. A brand-new link with one partial month still counts. */
 export function closedMonths(dates: string[], now: Date) {
   const months = [...new Set(dates.map(monthOf))].filter((month) => /^\d{4}-\d{2}$/.test(month)).sort();
@@ -159,6 +191,40 @@ function recurringMerchants(rows: SpendRow[], months: string[]) {
   return found;
 }
 
+/**
+ * Lines that stay flexible even when one merchant in them repeats. A grocery store
+ * every month is still grocery spending, not a bill.
+ */
+const FLEXIBLE_BY_NATURE = new Set([
+  'Food and dining',
+  'Shopping',
+  'Entertainment::Events',
+  'Travel',
+  'Transportation::Gas',
+  'Health::Medical',
+  'Fees',
+  'Giving',
+]);
+
+function flexibleByNature(section: string, name: string) {
+  return FLEXIBLE_BY_NATURE.has(section) || FLEXIBLE_BY_NATURE.has(`${section}::${name}`);
+}
+
+/** Moving money between your own accounts, or paying a card off, is not a bill. */
+function isTransferStream(stream: RecurringStream) {
+  const primary = (stream.pfcPrimary ?? '').toUpperCase();
+  const detailed = (stream.pfcDetailed ?? '').toUpperCase();
+  return (
+    primary === 'TRANSFER_OUT' ||
+    primary === 'TRANSFER_IN' ||
+    detailed === 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT' ||
+    /credit card payment|card payment|autopay|payment thank you/i.test(stream.merchant)
+  );
+}
+
+/** A line is a bill when most of its money goes to merchants that repeat like bills. */
+const FIXED_SHARE = 0.6;
+
 function lineKey(section: string, name: string) {
   return `${section}::${name}`;
 }
@@ -174,9 +240,20 @@ export function suggestBudget(
 ): SuggestedBudget {
   const active = streams.filter((stream) => stream.isActive !== false);
   const dated = transactions.filter((row) => !row.pending && row.date);
-  const months = closedMonths(
+  const { months, divisor } = draftMonths(
     dated.map((row) => row.date),
     now
+  );
+  // Yearly charges become set-asides. Left in, one $139 renewal would lift a
+  // flexible line every month and then be held back again as a set-aside.
+  const yearlyKeys = new Set(
+    [
+      ...yearlyFromStreams(active),
+      ...yearlyFromCharges(
+        dated.map((row) => ({ date: row.date, item: row.item, type: row.type, moneyOut: row.moneyOut })),
+        now
+      ),
+    ].map((item) => merchantKey(item.name))
   );
   const monthSet = new Set(months);
   const inWindow = (row: SpendRow) => monthSet.has(monthOf(row.date));
@@ -202,55 +279,60 @@ export function suggestBudget(
     streamIncome > 0 ? streamIncome : median(payrollMonths.length > 0 ? payrollMonths : incomeMonths)
   );
 
+  const billStreams = active.filter(
+    (stream) => stream.direction === 'outflow' && !isTransferStream(stream) && !isYearlyFrequency(stream.frequency)
+  );
   const recurringKeys = recurringMerchants(dated, months);
-  for (const stream of active) {
-    if (stream.direction === 'outflow') recurringKeys.add(merchantKey(stream.merchant));
-  }
+  for (const stream of billStreams) recurringKeys.add(merchantKey(stream.merchant));
 
   const buckets = new Map<string, Bucket>();
-  const fixedKeys = new Set<string>();
+  const recurringTotal = new Map<string, number>();
+  const spendTotal = new Map<string, number>();
 
-  const addSpend = (section: string, name: string, month: string, amount: number, fixed: boolean) => {
+  const addSpend = (section: string, name: string, month: string, amount: number, recurring: boolean) => {
     if (!section || section === 'Uncategorized' || section === 'Transfers' || section === 'Income') return;
     const key = lineKey(section, name || 'General');
     const bucket = buckets.get(key) ?? { section, name: name || 'General', byMonth: new Map() };
     bucket.byMonth.set(month, (bucket.byMonth.get(month) ?? 0) + amount);
     buckets.set(key, bucket);
-    if (fixed) fixedKeys.add(key);
+    spendTotal.set(key, (spendTotal.get(key) ?? 0) + amount);
+    if (recurring) recurringTotal.set(key, (recurringTotal.get(key) ?? 0) + amount);
   };
 
   for (const row of dated) {
     if (row.type !== 'expense' || !inWindow(row)) continue;
     if (!row.category || row.category === 'Uncategorized' || row.category === 'Transfers') continue;
-    const fixed = recurringKeys.has(merchantKey(row.item));
-    addSpend(row.category, row.subcategory ?? 'General', monthOf(row.date), row.moneyOut, fixed);
+    const key = merchantKey(row.item);
+    if (yearlyKeys.has(key)) continue;
+    addSpend(row.category, row.subcategory ?? 'General', monthOf(row.date), row.moneyOut, recurringKeys.has(key));
   }
 
-  for (const stream of active) {
-    if (stream.direction !== 'outflow') continue;
+  // A bill Plaid knows about but with no charge in the window yet: one month of it.
+  const streamOnly = new Map<string, number>();
+  for (const stream of billStreams) {
     const mapped = mapPlaidCategory(stream.pfcDetailed, stream.pfcPrimary);
     if (!mapped?.category) continue;
-    const key = lineKey(mapped.category, mapped.subcategory ?? 'General');
-    fixedKeys.add(key);
-    if (!buckets.has(key)) {
-      const bucket: Bucket = { section: mapped.category, name: mapped.subcategory ?? 'General', byMonth: new Map() };
-      const monthly = monthlyFromFrequency(stream.averageAmount, stream.frequency);
-      for (const month of months) bucket.byMonth.set(month, monthly);
-      buckets.set(key, bucket);
-    }
+    const name = mapped.subcategory ?? 'General';
+    if (flexibleByNature(mapped.category, name)) continue;
+    const key = lineKey(mapped.category, name);
+    if (buckets.has(key) && (spendTotal.get(key) ?? 0) > 0) continue;
+    if (!buckets.has(key)) buckets.set(key, { section: mapped.category, name, byMonth: new Map() });
+    streamOnly.set(key, (streamOnly.get(key) ?? 0) + monthlyFromFrequency(stream.averageAmount, stream.frequency));
   }
 
-  const divisor = Math.max(months.length, 1);
   const lines: SuggestedLine[] = [];
   for (const [key, bucket] of buckets) {
     let total = 0;
     for (const month of months) total += bucket.byMonth.get(month) ?? 0;
-    const amount = Math.round(total / divisor);
+    const amount = Math.round(streamOnly.has(key) ? (streamOnly.get(key) ?? 0) : total / divisor);
     if (amount <= 0) continue;
+    const spent = spendTotal.get(key) ?? 0;
+    const recurringShare = spent > 0 ? (recurringTotal.get(key) ?? 0) / spent : streamOnly.has(key) ? 1 : 0;
+    const fixed = !flexibleByNature(bucket.section, bucket.name) && recurringShare >= FIXED_SHARE;
     lines.push({
       section: bucket.section,
       name: bucket.name,
-      type: fixedKeys.has(key) ? 'fixed' : 'flexible',
+      type: fixed ? 'fixed' : 'flexible',
       amount,
     });
   }

@@ -49,6 +49,7 @@ import {
   HISTORY_PENDING_WINDOW_MS,
   shouldForceHistorySync,
 } from '@/services/history-sync';
+import { dropRowsAlreadyPresent, mergeBankRowsOverImports } from '@/services/import-dedupe';
 import { normalizeMerchantKey, rememberedMerchantChoice } from '@/services/merchant-memory';
 
 /**
@@ -602,7 +603,29 @@ export function FinanceProvider({ children }: PropsWithChildren) {
         matchingPlanLines(planLinesRef.current),
         merchantChoice
       );
-      const next = [...previous.filter((transaction) => transaction.source !== 'bank'), ...bankRows];
+      // A bank row that arrives for a charge the person already imported from a file
+      // replaces the imported copy, so it is not counted twice. A category the person
+      // chose on the imported copy moves to the bank row.
+      const merged = mergeBankRowsOverImports(previous, bankRows);
+      const droppedById = new Map(merged.dropped.map((row) => [row.id, row]));
+      const carried = new Map<string, StoredTransaction>();
+      for (const match of merged.matches) {
+        const imported = droppedById.get(match.droppedId);
+        if (imported?.categorySource === 'user') carried.set(match.matchedId, imported);
+      }
+      const next = carried.size
+        ? merged.transactions.map((row) => {
+            const imported = carried.get(row.id);
+            if (!imported || row.categorySource === 'user') return row;
+            return {
+              ...row,
+              category: imported.category,
+              subcategory: imported.subcategory,
+              categorySource: 'user' as const,
+              needsReview: false,
+            };
+          })
+        : merged.transactions;
       transactionsRef.current = next;
       setTransactionsState(next);
       persistCollection('transactions', next);
@@ -1149,7 +1172,12 @@ export function FinanceProvider({ children }: PropsWithChildren) {
         setTransactions((previous) => {
           const hasUserData = previous.some((transaction) => transaction.source !== 'sample');
           const nextBase = hasUserData ? previous : previous.filter((transaction) => transaction.source !== 'sample');
-          return [...nextBase, ...rows];
+          // The preview already drops file rows that are in the bank feed. Check again
+          // here, because a sync can land between the preview and this tap.
+          const imported = rows.filter((row) => row.source === 'import');
+          const others = rows.filter((row) => row.source !== 'import');
+          const fresh = imported.length ? dropRowsAlreadyPresent(imported, nextBase).kept : imported;
+          return [...nextBase, ...others, ...fresh];
         }),
       updateTransaction: (id, patch) =>
         setTransactions((previous) => {

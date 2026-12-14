@@ -1,4 +1,12 @@
-import { buildReviewGroups, needsOneAtATime, sureGroups, type AiGuess, type ReviewRow } from './review-groups';
+import {
+  agreedGroups,
+  buildReviewGroups,
+  needsOneAtATime,
+  sortingExamples,
+  sureGroups,
+  type AiGuess,
+  type ReviewRow,
+} from './review-groups';
 
 function row(id: string, item: string, moneyOut: number, category = 'Uncategorized', subcategory: string | null = null): ReviewRow {
   return { id, date: `2026-12-${id.padStart(2, '0')}`, item, moneyOut, category, subcategory };
@@ -41,8 +49,8 @@ describe('before the AI answers', () => {
 
   it('trusts your earlier pick and leaves the bank unsure', () => {
     const byKey = Object.fromEntries(groups.map((group) => [group.key, group.suggestion]));
-    expect(byKey.kroger).toEqual({ category: 'Food', subcategory: 'Groceries', sure: true });
-    expect(byKey['shell oil']).toEqual({ category: 'Transport', subcategory: 'Gas', sure: false });
+    expect(byKey.kroger).toEqual({ category: 'Food', subcategory: 'Groceries', sure: true, agreed: false });
+    expect(byKey['shell oil']).toEqual({ category: 'Transport', subcategory: 'Gas', sure: false, agreed: false });
   });
 
   it('asks the AI with amounts, the bank hint and your pick', () => {
@@ -77,7 +85,8 @@ describe('after the AI answers', () => {
 
   it('is sure when the AI agrees with you, or is confident and you never picked', () => {
     expect(byKey.kroger.suggestion?.sure).toBe(true);
-    expect(byKey['shell oil|over'].suggestion).toEqual({ category: 'Transport', subcategory: 'Gas', sure: true });
+    expect(byKey['shell oil|over'].suggestion).toEqual({ category: 'Transport', subcategory: 'Gas', sure: true, agreed: false });
+    expect(agreedGroups(groups).map((group) => group.key)).toEqual(['kroger']);
     expect(byKey['shell oil|under'].suggestion?.sure).toBe(false);
     expect(byKey['amzn mktp'].suggestion?.sure).toBe(false);
     expect(sureGroups(groups).map((group) => group.key).sort()).toEqual(['kroger', 'shell oil|over']);
@@ -93,7 +102,7 @@ describe('after the AI answers', () => {
       aiGuesses: { kroger: { splitAt: null, over: { category: 'Shopping', subcategory: null, confidence: 'high' }, under: null } },
       isKnownCategory,
     });
-    expect(disagreeing[0].suggestion).toEqual({ category: 'Shopping', subcategory: null, sure: false });
+    expect(disagreeing[0].suggestion).toEqual({ category: 'Shopping', subcategory: null, sure: false, agreed: false });
   });
 });
 
@@ -102,5 +111,34 @@ describe('needsOneAtATime', () => {
     expect(needsOneAtATime('Zelle to Sam')).toBe(true);
     expect(needsOneAtATime('ATM WITHDRAWAL 0042')).toBe(true);
     expect(needsOneAtATime('Target')).toBe(false);
+  });
+});
+
+describe('sortingExamples', () => {
+  const sorted = (item: string, category: string, subcategory: string | null, extra: Record<string, unknown> = {}) => ({
+    item,
+    type: 'expense',
+    source: 'bank',
+    category,
+    subcategory,
+    categorySource: 'user',
+    ...extra,
+  });
+
+  it('lists your own picks, most-used first, with your usual category', () => {
+    expect(
+      sortingExamples([
+        sorted('CHICK-FIL-A #01', 'Food', 'Dining out'),
+        sorted('Chick-fil-A 0042', 'Food', 'Dining out'),
+        sorted('Chick-fil-A 0042', 'Food', 'Snacks'),
+        sorted('Kroger', 'Food', 'Groceries'),
+        sorted('Shell', 'Transport', 'Gas', { categorySource: 'plaid' }),
+        sorted('Venmo', 'Gifts', null),
+        sorted('Target', 'Shopping', null, { needsReview: true }),
+      ])
+    ).toEqual([
+      { merchant: 'CHICK-FIL-A #01', choice: 'Food › Dining out' },
+      { merchant: 'Kroger', choice: 'Food › Groceries' },
+    ]);
   });
 });

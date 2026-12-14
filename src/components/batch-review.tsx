@@ -8,8 +8,10 @@ import { ThemedText } from '@/components/themed-text';
 import { formatTransactionMoney, type CategoryOption } from '@/components/transaction-review';
 import { Radius, Spacing } from '@/constants/theme';
 import {
+  agreedGroups,
   buildReviewGroups,
   choiceLabel,
+  sortingExamples,
   sureGroups,
   type AiGuess,
   type ReviewGroup,
@@ -37,6 +39,12 @@ async function loadSavedGuesses(): Promise<Record<string, AiGuess>> {
   }
 }
 
+/** A row as it was before Penny filed it by itself, so Undo can put it back. */
+export type FiledSnapshot = Pick<
+  StoredTransaction,
+  'id' | 'category' | 'subcategory' | 'type' | 'needsReview' | 'categorySource'
+>;
+
 export function BatchReviewModal({
   visible,
   rows,
@@ -44,6 +52,7 @@ export function BatchReviewModal({
   categoryOptions,
   onClose,
   onApplyGroup,
+  onRestore,
   onOneAtATime,
 }: {
   visible: boolean;
@@ -54,6 +63,8 @@ export function BatchReviewModal({
   categoryOptions: CategoryOption[];
   onClose: () => void;
   onApplyGroup: (ids: string[], category: string, subcategory: string | null) => void;
+  /** Puts rows Penny filed by itself back the way they were. */
+  onRestore: (rows: FiledSnapshot[]) => void;
   /** Opens the one-by-one review for these rows. */
   onOneAtATime: (ids: string[]) => void;
 }) {
@@ -65,6 +76,10 @@ export function BatchReviewModal({
   const [picked, setPicked] = useState<Record<string, MerchantChoice>>({});
   const [openPicker, setOpenPicker] = useState<string | null>(null);
   const askedKeys = useRef(new Set<string>());
+  /** Groups Penny already filed by itself this session, so Undo does not refile them. */
+  const autoFiledKeys = useRef(new Set<string>());
+  const [filed, setFiled] = useState<FiledSnapshot[]>([]);
+  const examples = useMemo(() => sortingExamples(allTransactions), [allTransactions]);
 
   const known = useMemo(() => {
     const set = new Set<string>();
@@ -133,7 +148,8 @@ export function BatchReviewModal({
       const send = () =>
         categorizationService.guessMerchants(
           batch.map(({ key: _key, ...entry }) => entry),
-          categories
+          categories,
+          examples
         );
       let guesses;
       try {
@@ -164,7 +180,44 @@ export function BatchReviewModal({
       if (failed > 0) setAiNote(`Penny could not guess ${failed} merchants right now. Sort those by hand.`);
       setAsking(false);
     });
-  }, [visible, asking, toAsk, categoryOptions]);
+  }, [visible, asking, toAsk, categoryOptions, examples]);
+
+  // When the AI agrees with what the person picked before, file it without asking.
+  useEffect(() => {
+    if (!visible) return;
+    const fresh = agreedGroups(groups).filter((group) => !autoFiledKeys.current.has(group.key));
+    if (fresh.length === 0) return;
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const snapshots: FiledSnapshot[] = [];
+    for (const group of fresh) {
+      autoFiledKeys.current.add(group.key);
+      for (const id of group.ids) {
+        const row = byId.get(id);
+        if (row) {
+          snapshots.push({
+            id,
+            category: row.category,
+            subcategory: row.subcategory,
+            type: row.type,
+            needsReview: row.needsReview,
+            categorySource: row.categorySource ?? 'none',
+          });
+        }
+      }
+      if (group.suggestion) onApplyGroup(group.ids, group.suggestion.category, group.suggestion.subcategory);
+    }
+    setFiled((current) => [...current, ...snapshots]);
+  }, [visible, groups, rows, onApplyGroup]);
+
+  const close = () => {
+    setFiled([]);
+    onClose();
+  };
+
+  const undoFiled = () => {
+    onRestore(filed);
+    setFiled([]);
+  };
 
   const choiceFor = (group: ReviewGroup): MerchantChoice | null => picked[group.key] ?? group.suggestion;
 
@@ -184,7 +237,7 @@ export function BatchReviewModal({
   const sureCount = sure.reduce((sum, group) => sum + group.ids.length, 0);
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={close}>
       <View style={styles.overlay}>
         <View style={[styles.sheet, { backgroundColor: theme.backgroundElement, borderColor: theme.borderStrong }]}>
           <View style={styles.header}>
@@ -194,7 +247,7 @@ export function BatchReviewModal({
                 {rows.length} left to review · {groups.length} merchants
               </ThemedText>
             </View>
-            <Pressable onPress={onClose} hitSlop={10}>
+            <Pressable onPress={close} hitSlop={10}>
               <ThemedText type="smallBold" themeColor="textSecondary" style={styles.close}>
                 ✕
               </ThemedText>
@@ -205,12 +258,26 @@ export function BatchReviewModal({
             <View style={styles.done}>
               <PennyBadge expression="celebrating" size={72} />
               <ThemedText type="smallBold">Radar is clear. Every import has a category.</ThemedText>
-              <PillButton tone="primary" onPress={onClose}>
+              <PillButton tone="primary" onPress={close}>
                 Done
               </PillButton>
             </View>
           ) : (
             <>
+              {filed.length > 0 ? (
+                <View style={[styles.filedBar, { backgroundColor: theme.backgroundSelected, borderColor: theme.border }]}>
+                  <Ionicons name="checkmark-done-outline" size={20} color={theme.success} />
+                  <ThemedText type="small" style={styles.headerCopy}>
+                    Filed {filed.length} {filed.length === 1 ? 'transaction' : 'transactions'} where you and Penny agree
+                  </ThemedText>
+                  <Pressable onPress={undoFiled} hitSlop={8} accessibilityRole="button">
+                    <ThemedText type="smallBold" style={{ color: theme.primary }}>
+                      Undo
+                    </ThemedText>
+                  </Pressable>
+                </View>
+              ) : null}
+
               {sure.length > 0 ? (
                 <View style={[styles.sureBar, { backgroundColor: theme.navy }]}>
                   <View style={styles.headerCopy}>
@@ -351,6 +418,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.three,
     paddingVertical: Spacing.three,
+  },
+  filedBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    borderWidth: 1,
+    borderRadius: Radius.card,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
   },
   sureBar: {
     flexDirection: 'row',

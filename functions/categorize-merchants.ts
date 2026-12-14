@@ -38,7 +38,7 @@ export default async function categorizeMerchants(req: Request, res: Response) {
       max_tokens: 8000,
       output_config: { effort: 'low', format: { type: 'json_schema', schema: CATEGORIZE_SCHEMA } },
       system: CATEGORIZE_SYSTEM,
-      messages: [{ role: 'user', content: categorizePrompt(input.merchants, input.categories) }],
+      messages: [{ role: 'user', content: categorizePrompt(input.merchants, input.categories, input.examples) }],
     });
 
     if (response.stop_reason === 'refusal' || response.stop_reason === 'max_tokens') {

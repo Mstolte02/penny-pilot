@@ -9,6 +9,7 @@
 export const MAX_MERCHANTS = 60;
 export const MAX_CATEGORIES = 80;
 export const MAX_AMOUNTS = 25;
+export const MAX_EXAMPLES = 40;
 const MAX_TEXT = 80;
 
 export type CategoryList = { category: string; subcategories: string[] }[];
@@ -19,6 +20,9 @@ export type MerchantInput = {
   bankCategory: string | null;
   yourPick: string | null;
 };
+
+/** A merchant the person already sorted, and where they put it. */
+export type SortingExample = { merchant: string; choice: string };
 
 export type GuessPart = {
   category: string;
@@ -49,8 +53,12 @@ function cleanAmounts(value: unknown): number[] {
 }
 
 /** The request body, checked and trimmed. Throws a message the caller may show. */
-export function readCategorizeRequest(body: unknown): { merchants: MerchantInput[]; categories: CategoryList } {
-  const input = (body ?? {}) as { merchants?: unknown; categories?: unknown };
+export function readCategorizeRequest(body: unknown): {
+  merchants: MerchantInput[];
+  categories: CategoryList;
+  examples: SortingExample[];
+} {
+  const input = (body ?? {}) as { merchants?: unknown; categories?: unknown; examples?: unknown };
   if (!Array.isArray(input.merchants) || !Array.isArray(input.categories)) {
     throw new Error('Send merchants and categories.');
   }
@@ -82,13 +90,24 @@ export function readCategorizeRequest(body: unknown): { merchants: MerchantInput
     categories.push({ category, subcategories });
   }
   if (categories.length === 0) throw new Error('Send at least one category.');
-  return { merchants, categories };
+
+  const examples: SortingExample[] = [];
+  if (Array.isArray(input.examples)) {
+    for (const raw of input.examples.slice(0, MAX_EXAMPLES)) {
+      const entry = (raw ?? {}) as Record<string, unknown>;
+      const merchant = cleanText(entry.merchant);
+      const choice = cleanText(entry.choice);
+      if (merchant && choice) examples.push({ merchant, choice });
+    }
+  }
+  return { merchants, categories, examples };
 }
 
 export const CATEGORIZE_SYSTEM = [
   'You sort bank transaction merchants into a household budget.',
   'For each merchant you get its purchase amounts in dollars, the bank\'s own category when there is one, and the category the person picked for it before when there is one.',
   'Weigh all of these together. The person\'s earlier pick is strong evidence; the bank\'s category is a weak hint.',
+  'You may also get examples of how this person sorted other merchants. Follow their habits for similar merchants: if they put one fast food chain in a category, put other fast food chains there too.',
   'Use only categories and subcategories from the list, spelled exactly as given.',
   'When the amounts show two kinds of purchase at one merchant, split it: set splitAt to a dollar amount, "over" for purchases at or above it, and "under" for purchases below it. Example: a gas station with $4-$8 and $40-$60 purchases splits at about $15 into snacks under and gas over.',
   'Split only when the amounts clearly fall into two groups that belong in different categories. Otherwise set splitAt and under to null and put the one category in "over".',
@@ -96,7 +115,7 @@ export const CATEGORIZE_SYSTEM = [
   'Say "low" for anything a person would have to think about: marketplaces, names you do not recognize, or merchants that sell many kinds of things.',
 ].join(' ');
 
-export function categorizePrompt(merchants: MerchantInput[], categories: CategoryList) {
+export function categorizePrompt(merchants: MerchantInput[], categories: CategoryList, examples: SortingExample[] = []) {
   const list = categories
     .map((entry) =>
       entry.subcategories.length > 0 ? `- ${entry.category}: ${entry.subcategories.join(', ')}` : `- ${entry.category}`
@@ -109,7 +128,11 @@ export function categorizePrompt(merchants: MerchantInput[], categories: Categor
     if (entry.yourPick) parts.push(`person picked before: ${entry.yourPick}`);
     return parts.join(' | ');
   });
-  return `Categories:\n${list}\n\nMerchants:\n${lines.join('\n')}`;
+  const habits =
+    examples.length > 0
+      ? `How this person sorted other merchants:\n${examples.map((entry) => `- ${entry.merchant} → ${entry.choice}`).join('\n')}\n\n`
+      : '';
+  return `Categories:\n${list}\n\n${habits}Merchants:\n${lines.join('\n')}`;
 }
 
 const PART_SCHEMA = {

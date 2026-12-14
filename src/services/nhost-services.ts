@@ -674,10 +674,10 @@ function findStoredCategory(
 }
 
 export const nhostCategorizationService: CategorizationService = {
-  async guessMerchants(merchants, categories) {
+  async guessMerchants(merchants, categories, examples = []) {
     const result = await callFunction<{ guesses: MerchantGuess[] }>(
       NHOST_FUNCTIONS.categorizeMerchants,
-      { merchants, categories },
+      { merchants, categories, examples },
       'AI sorting failed.'
     );
     return Array.isArray(result?.guesses) ? result.guesses : [];

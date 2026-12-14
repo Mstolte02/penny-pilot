@@ -128,7 +128,9 @@ export interface CategorizationService {
    */
   guessMerchants(
     merchants: MerchantToGuess[],
-    categories: { category: string; subcategories: string[] }[]
+    categories: { category: string; subcategories: string[] }[],
+    /** Merchants the person already sorted, so the AI can follow their habits. */
+    examples?: { merchant: string; choice: string }[]
   ): Promise<MerchantGuess[]>;
   suggestCategory(transaction: Transaction): Promise<CategorizationSuggestion>;
   confirmCategory(suggestion: CategorizationSuggestion): Promise<MerchantRule | null>;

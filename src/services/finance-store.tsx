@@ -1154,8 +1154,14 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       updateTransaction: (id, patch) =>
         setTransactions((previous) => {
           const target = previous.find((transaction) => transaction.id === id);
+          // A patch that names its own categorySource is a restore (Undo): it is kept as
+          // given and does not spread to the merchant's other rows.
+          const restoring = patch.categorySource !== undefined;
           const recategorized =
-            target?.source === 'bank' && patch.category !== undefined && patch.category !== 'Uncategorized';
+            !restoring &&
+            target?.source === 'bank' &&
+            patch.category !== undefined &&
+            patch.category !== 'Uncategorized';
           const merchantKey = recategorized && target ? normalizeMerchantKey(target.item) : null;
           return previous.map((transaction) => {
             if (transaction.id === id) {

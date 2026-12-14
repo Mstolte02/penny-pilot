@@ -31,6 +31,18 @@ describe('readCategorizeRequest', () => {
   });
 });
 
+it('adds the person\'s sorting habits to the prompt', () => {
+  const { merchants, examples } = readCategorizeRequest({
+    merchants: ['Wendys'],
+    categories,
+    examples: [{ merchant: 'Chick-fil-A', choice: 'Food › Snacks' }, { merchant: '', choice: 'x' }],
+  });
+  expect(examples).toEqual([{ merchant: 'Chick-fil-A', choice: 'Food › Snacks' }]);
+  expect(categorizePrompt(merchants, categories, examples)).toContain(
+    'How this person sorted other merchants:\n- Chick-fil-A → Food › Snacks'
+  );
+});
+
 describe('checkGuesses', () => {
   const merchants = ['Kroger', 'Shell', 'AMZN'].map((merchant) => ({
     merchant,

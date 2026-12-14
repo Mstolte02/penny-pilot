@@ -31,6 +31,8 @@ export type AiGuess = {
 export type GroupSuggestion = MerchantChoice & {
   /** True when Accept all may apply it without a look. */
   sure: boolean;
+  /** True when the AI matches the person's earlier pick: Penny files these by itself. */
+  agreed: boolean;
 };
 
 export type ReviewGroup = {
@@ -104,11 +106,12 @@ function suggest(
       category: ai.category,
       subcategory: ai.subcategory,
       sure: agrees || (yours == null && part?.confidence === 'high'),
+      agreed: agrees,
     };
   }
-  if (yours) return { ...yours, sure: true };
+  if (yours) return { ...yours, sure: true, agreed: false };
   const fromBank = known(bank);
-  return fromBank ? { ...fromBank, sure: false } : null;
+  return fromBank ? { ...fromBank, sure: false, agreed: false } : null;
 }
 
 function mostUsedName(rows: ReviewRow[]) {
@@ -202,6 +205,48 @@ export function buildReviewGroups(rows: ReviewRow[], input: ReviewGroupInput) {
     .slice(0, MAX_ASK)
     .map(({ count: _count, ...entry }) => entry);
   return { groups, oneAtATime, toAsk: ask };
+}
+
+type SortedRow = {
+  item: string;
+  type: string;
+  source?: string;
+  category: string;
+  subcategory: string | null;
+  categorySource?: string;
+  needsReview?: boolean;
+};
+
+/**
+ * Merchants the person sorted themselves, with the category they use most for each,
+ * most-used first. The AI follows these habits for similar merchants.
+ */
+export function sortingExamples(transactions: SortedRow[], limit = 40) {
+  const byKey = new Map<string, { merchant: string; count: number; choices: Map<string, number> }>();
+  for (const row of transactions) {
+    if (row.type !== 'expense' || row.source === 'sample' || row.needsReview) continue;
+    if (!row.category || row.category === 'Uncategorized') continue;
+    if (row.source === 'bank' && row.categorySource !== 'user') continue;
+    if (needsOneAtATime(row.item)) continue;
+    const key = groupKey(row.item);
+    const entry = byKey.get(key) ?? { merchant: row.item.trim(), count: 0, choices: new Map<string, number>() };
+    const label = choiceLabel({ category: row.category, subcategory: row.subcategory });
+    entry.count += 1;
+    entry.choices.set(label, (entry.choices.get(label) ?? 0) + 1);
+    byKey.set(key, entry);
+  }
+  return [...byKey.values()]
+    .sort((a, b) => b.count - a.count || a.merchant.localeCompare(b.merchant))
+    .slice(0, limit)
+    .map((entry) => ({
+      merchant: entry.merchant,
+      choice: [...entry.choices.entries()].sort((a, b) => b[1] - a[1])[0][0],
+    }));
+}
+
+/** Groups Penny files by itself: the AI and the person's earlier pick agree. */
+export function agreedGroups(groups: ReviewGroup[]) {
+  return groups.filter((group) => group.suggestion?.agreed);
 }
 
 /** Groups Accept all may apply: every sure one. */

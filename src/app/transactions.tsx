@@ -38,7 +38,7 @@ import type {
   TransactionEditorDraft,
 } from '@/components/transaction-review';
 import { BankSyncCard } from '@/components/bank-sync-card';
-import { BatchReviewModal } from '@/components/batch-review';
+import { BatchReviewModal, type FiledSnapshot } from '@/components/batch-review';
 import { FadeInUp } from '@/components/penny-motion';
 import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
@@ -690,6 +690,10 @@ export default function TransactionsScreen() {
     setTimeout(() => setLocalReviewOpen(true), Platform.OS === 'ios' ? 300 : 120);
   };
 
+  const restoreFiled = (snapshots: FiledSnapshot[]) => {
+    for (const { id, ...previous } of snapshots) updateTransaction(id, previous);
+  };
+
   const applyGroupCategory = (ids: string[], category: string, subcategory: string | null) => {
     const wanted = new Set(ids);
     for (const transaction of localReviewItems) {
@@ -1089,6 +1093,7 @@ export default function TransactionsScreen() {
         categoryOptions={categoryOptions}
         onClose={() => setBatchReviewOpen(false)}
         onApplyGroup={applyGroupCategory}
+        onRestore={restoreFiled}
         onOneAtATime={openOneAtATime}
       />
       <LocalReviewModal

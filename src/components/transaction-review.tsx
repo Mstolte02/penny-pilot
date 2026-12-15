@@ -735,12 +735,18 @@ function SimilarReviewBody({
 export function TransactionEditorModal({
   draft,
   options,
+  embedded = false,
+  bank = false,
+  refund = false,
   onChange,
   onClose,
   onSave,
   onDelete,
 }: {
   draft: TransactionEditorDraft | null;
+  embedded?: boolean;
+  bank?: boolean;
+  refund?: boolean;
   options: CategoryOption[];
   onChange: (draft: TransactionEditorDraft | null) => void;
   onClose: () => void;
@@ -749,15 +755,14 @@ export function TransactionEditorModal({
 }) {
   const theme = useTheme();
   const manual = draft?.mode === 'manual';
-  const validAmount = /^\d*\.?\d{0,2}$/.test(draft?.amount.trim() ?? '') && Number(draft?.amount) > 0;
+  const validAmount = /^\d*\.?\d{0,2}$/.test(draft?.amount.trim() ?? '') && Number.isFinite(Number(draft?.amount)) && Number(draft?.amount) > 0;
   const subcategories = options.find(item => item.category === draft?.category)?.subcategories ?? [];
   const update = (patch: Partial<TransactionEditorDraft>) => {
     if (!draft) return;
     onChange({ ...draft, ...patch });
   };
 
-  return (
-    <Modal visible={draft !== null} transparent animationType="fade" onRequestClose={onClose}>
+  const content = (
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.modalKeyboard}>
@@ -776,13 +781,18 @@ export function TransactionEditorModal({
                 <View style={styles.manualCopy}>
                   <ThemedText type="section">{draft?.title ?? 'Transaction'}</ThemedText>
                   <ThemedText type="small" themeColor="textSecondary">
-                    Fix anything that looks off. You can edit this again any time.
+                    {bank ? 'Change how Penny counts this transaction. Your bank supplies the amount, merchant and date.'
+                      : embedded ? 'Changes apply only to this transaction.' : 'You can edit this again any time.'}
                   </ThemedText>
                 </View>
               </View>
 
+              {bank ? <View>
+                <ThemedText type="smallBold">{draft?.merchantName}</ThemedText>
+                <ThemedText type="small">{draft?.date} · {refund ? 'Refund ' : ''}{formatTransactionMoney(Number(draft?.amount))}</ThemedText>
+              </View> : <>
               <EditorField
-                label="Amount"
+                label={refund ? 'Refund amount' : 'Amount'}
                 value={draft?.amount ?? ''}
                 onChangeText={(value) => update({ amount: value })}
                 keyboardType="decimal-pad"
@@ -799,6 +809,7 @@ export function TransactionEditorModal({
                 onChangeText={(value) => update({ date: value })}
                 placeholder="YYYY-MM-DD"
               />
+              </>}
               {manual && draft?.kind === 'expense' ? <>
                 <CategorySelector label="Category" value={draft.category}
                   options={['Uncategorized', ...options.map(item => item.category).filter(name => !['Income', 'Transfers'].includes(name))]}
@@ -806,22 +817,22 @@ export function TransactionEditorModal({
                     const choices = options.find(item => item.category === category)?.subcategories ?? [];
                     update({ category, subcategory: choices.length === 1 ? choices[0] : null });
                   }} />
-                {subcategories.length > 1 && <CategorySelector label="Budget line" value={draft.subcategory ?? ''}
+                {(subcategories.length > 1 || (embedded && subcategories.length === 1)) && <CategorySelector label="Budget line" value={draft.subcategory ?? ''}
                   options={subcategories} onChange={subcategory => update({ subcategory })} />}
               </> : !manual ? <EditorField label="Category" value={draft?.category ?? ''}
                 onChangeText={category => update({ category })} /> : null}
               {draft?.mode === 'manual' ? (
                 <View style={styles.importActions}>
                   <ToggleChip
-                    label="Expense"
+                    label={refund ? 'Refund' : 'Expense'}
                     selected={draft.kind === 'expense'}
                     onPress={() => update({ kind: 'expense', ...(draft.kind !== 'expense' ? { category: 'Uncategorized', subcategory: null } : {}) })}
                   />
-                  <ToggleChip
+                  {(!bank || refund) && <ToggleChip
                     label="Income"
                     selected={draft.kind === 'income'}
                     onPress={() => update({ kind: 'income' })}
-                  />
+                  />}
                   <ToggleChip
                     label="Transfer"
                     selected={draft.kind === 'transfer'}
@@ -844,8 +855,11 @@ export function TransactionEditorModal({
             </View>
         </View>
       </KeyboardAvoidingView>
-    </Modal>
   );
+  if (embedded) return content;
+  return <Modal visible={draft !== null} transparent animationType="fade" onRequestClose={onClose}>
+    {content}
+  </Modal>;
 }
 
 function EditorField({

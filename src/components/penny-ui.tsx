@@ -339,7 +339,9 @@ export function MonthTicker({
   value,
   onChange,
   formatLabel,
+  onPick,
 }: {
+  onPick?: () => void;
   months: string[];
   value: string;
   onChange: (month: string) => void;
@@ -361,16 +363,23 @@ export function MonthTicker({
         },
       ]}>
       <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Previous month"
         disabled={!canPrev}
-        hitSlop={10}
+        hitSlop={8}
         onPress={() => onChange(months[index - 1])}
         style={styles.tickerButton}>
         <ThemedText style={[styles.tickerArrow, { opacity: canPrev ? 1 : 0.3 }]}>‹</ThemedText>
       </Pressable>
-      <ThemedText type="smallBold" numberOfLines={1}>
-        {formatLabel(value)}
-      </ThemedText>
+      <Pressable disabled={!onPick} onPress={onPick} accessibilityRole="button"
+        accessibilityLabel={'Choose month, ' + formatLabel(value)} style={{ padding: 8 }}>
+        <ThemedText type="smallBold" numberOfLines={1}>
+          {formatLabel(value)}{onPick ? ' ▾' : ''}
+        </ThemedText>
+      </Pressable>
       <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Next month"
         disabled={!canNext}
         hitSlop={10}
         onPress={() => onChange(months[index + 1])}

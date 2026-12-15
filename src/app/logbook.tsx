@@ -1,5 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { buildCategoryOptions } from '@/components/category-edit-sheet';
+import { TransactionEditorModal, type TransactionEditorDraft } from '@/components/transaction-review';
+import { reportCorrection, reportDraft } from '@/domain/report-edit';
 import { useCallback, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -50,7 +53,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { useFinance } from '@/services/finance-store';
 
 const SEGMENTS = [
-  { label: 'Monthly report', value: 'report' },
+  { label: 'Monthly', value: 'report' },
   { label: 'Obligations', value: 'obligations' },
   { label: 'Net worth', value: 'networth' },
 ];
@@ -78,15 +81,20 @@ function dayOfMonthLabel(date: string) {
 
 type DrillTransaction = { id: string; item: string; date: string; amount: number };
 type DrillSub = { name: string; value: number; transactions: DrillTransaction[] };
-type DrillCategory = { name: string; value: number; share: number; color: string; subs: DrillSub[] };
+type DrillCategory = { name: string; value: number; color: string; subs: DrillSub[] };
 
 export default function LogbookScreen() {
   const theme = useTheme();
-  const { transactions, planLines, goals, bankAccounts, lifeProfile } = useFinance();
+  const { transactions, planLines, goals, bankAccounts, lifeProfile, updateTransaction } = useFinance();
   const { tab } = useLocalSearchParams<{ tab?: string }>();
   const [active, setActive] = useState(tab === 'networth' ? 'networth' : 'report');
   const [weekly, setWeekly] = useState(100);
   const [todaysDollars, setTodaysDollars] = useState(false);
+  const [sheet, setSheet] = useState<'months' | 'trend' | 'breakdown' | null>(null);
+  const [editor, setEditor] = useState<TransactionEditorDraft | null>(null);
+  const editing = editor ? transactions.find(row => row.id === editor.id) : null;
+  const options = useMemo(() => buildCategoryOptions(planLines, transactions), [planLines, transactions]);
+  const [notice, setNotice] = useState('');
   const [openCategory, setOpenCategory] = useState<string | null>(null);
   const [openSub, setOpenSub] = useState<string | null>(null);
 
@@ -112,14 +120,42 @@ export default function LogbookScreen() {
     return { bySection, total };
   }, [planLines]);
 
-  // No data yet: show this month, not "Invalid Date".
-  const [month, setMonth] = useState(() => base.months[base.months.length - 1] ?? todayLocal().slice(0, 7));
-
   const latest = base.months[base.months.length - 1] ?? todayLocal().slice(0, 7);
+  const [chosenMonth, setChosenMonth] = useState<string | null>(null);
+  const month = chosenMonth ?? latest;
+  const monthName = new Date(month + '-01T12:00:00').toLocaleDateString('en-US', { month: 'long' });
+  const trendMonths = base.months.slice(-CATEGORY_WINDOW);
+
   useFocusEffect(useCallback(() => {
     setActive(tab === 'networth' ? 'networth' : 'report');
-    setMonth(latest);
-  }, [latest, tab]));
+  }, [tab]));
+
+  const showMonth = (value: string, category: string | null = null) => {
+    setChosenMonth(value);
+    setOpenCategory(category);
+    setOpenSub(null);
+    setNotice('');
+    setSheet('breakdown');
+  };
+
+  const closeSheet = () => {
+    if (editor) setEditor(null);
+    else setSheet(null);
+  };
+
+  const save = () => {
+    if (!editing || !editor) return;
+    const patch = reportCorrection(editing, editor);
+    if (!patch) return;
+    updateTransaction(editing.id, patch);
+    const nextMonth = monthKey(patch.date ?? editing.date);
+    const category = patch.type === 'expense' ? patch.category ?? null : null;
+    showMonth(nextMonth, category);
+    if (category) setOpenSub(category + '::' + (patch.subcategory ?? 'Uncategorized'));
+    setNotice(category ? 'Saved in ' + category + ' · ' + shortMonth(nextMonth)
+      : 'Saved as ' + (patch.type === 'income' ? 'income' : 'a transfer') + ' and removed from spending.');
+    setEditor(null);
+  };
 
   const report = useMemo(() => {
     const monthExpenses = transactions.filter(
@@ -129,7 +165,8 @@ export default function LogbookScreen() {
 
     const byCategory = new Map<string, Map<string, DrillTransaction[]>>();
     for (const transaction of monthExpenses) {
-      const subs = byCategory.get(transaction.category) ?? new Map<string, DrillTransaction[]>();
+      const category = transaction.category || 'Uncategorized';
+      const subs = byCategory.get(category) ?? new Map<string, DrillTransaction[]>();
       const subName = transaction.subcategory ?? 'Uncategorized';
       const list = subs.get(subName) ?? [];
       list.push({
@@ -139,7 +176,7 @@ export default function LogbookScreen() {
         amount: transaction.moneyOut,
       });
       subs.set(subName, list);
-      byCategory.set(transaction.category, subs);
+      byCategory.set(category, subs);
     }
 
     const categories: DrillCategory[] = Array.from(byCategory.entries())
@@ -155,14 +192,16 @@ export default function LogbookScreen() {
         return {
           name,
           value,
-          share: spendM > 0 ? value / spendM : 0,
           color: colorForCategory(name),
           subs,
         };
       })
       .sort((a, b) => b.value - a.value);
 
+    // A net credit in one category makes a percentage of total spend misleading.
+    const showShares = spendM > 0 && categories.length > 1 && categories.every(category => category.value >= 0);
     const series = base.months.slice(-12).map((m) => ({
+      month: m,
       label: shortMonth(m),
       value: base.spends.find((row) => row.month === m)?.total ?? 0,
     }));
@@ -172,6 +211,7 @@ export default function LogbookScreen() {
       spendM,
       netM: base.net[month] ?? 0,
       categories,
+      showShares,
       series,
     };
   }, [base, month, transactions]);
@@ -206,9 +246,10 @@ export default function LogbookScreen() {
       if (transaction.type !== 'expense') continue;
       const index = indexByMonth.get(monthKey(transaction.date));
       if (index === undefined) continue;
-      const row = sums.get(transaction.category) ?? new Array<number>(window.length).fill(0);
+      const category = transaction.category || 'Uncategorized';
+      const row = sums.get(category) ?? new Array<number>(window.length).fill(0);
       row[index] += transaction.moneyOut;
-      sums.set(transaction.category, row);
+      sums.set(category, row);
     }
     const labels = window.map(shortMonth);
     return Array.from(sums.entries())
@@ -326,9 +367,9 @@ export default function LogbookScreen() {
   // Full amounts, never abbreviated: size the row off its longest value so all
   // three tiles match and nothing clips.
   const kpiValues = [
-    formatMoney(report.incomeM),
-    formatMoney(report.spendM),
-    formatMoney(report.netM),
+    formatMoney(report.incomeM, 2),
+    formatMoney(report.spendM, 2),
+    formatMoney(report.netM, 2),
   ];
   const kpiLongest = Math.max(...kpiValues.map((value) => value.length));
   const kpiSize = kpiLongest <= 6 ? 18 : kpiLongest <= 8 ? 15.5 : 13.5;
@@ -355,7 +396,8 @@ export default function LogbookScreen() {
           contentContainerStyle={styles.body}
           showsVerticalScrollIndicator={false}>
           <View style={styles.tickerRow}>
-            <MonthTicker months={base.months} value={month} onChange={setMonth} formatLabel={shortMonth} />
+            <MonthTicker months={base.months} value={month} onChange={value => showMonth(value)}
+              onPick={() => setSheet('months')} formatLabel={formatMonth} />
           </View>
 
           <View style={styles.kpiRow}>
@@ -386,52 +428,36 @@ export default function LogbookScreen() {
           <Card>
             <ThemedText type="smallBold">
               {!largest ? 'No spending recorded for this month'
-                : !prior.some(row => row.type === 'expense') ? 'Largest spending category'
+                : !prior.some(row => row.type === 'expense') ? largest.name + ' · ' + formatMoney(largest.value, 2) + (report.categories.length > 1 ? ' · Top category' : '')
                 : Math.abs(difference) < 0.005 ? 'Spending matches last month'
                 : formatMoney(Math.abs(difference), 2) + (difference > 0 ? ' more' : ' less') + ' than ' + shortMonth(previous) + (samePeriod ? ' through day ' + cutoff : '')}
             </ThemedText>
-            {largest ? <Pressable accessibilityRole="button" onPress={() => { setOpenSub(null); setOpenCategory(largest.name); }}>
-              <ThemedText type="small" themeColor="primary">
-                Review {largest.name} · {formatMoney(largest.value, 2)} ({Math.round(largest.share * 100)}% of recorded spending) →
+            {largest ? <Pressable accessibilityRole="button" onPress={() => showMonth(month)}
+              style={({ pressed }) => [styles.summaryLink, { backgroundColor: theme.backgroundSelected, opacity: pressed ? 0.7 : 1 }]}>
+              <ThemedText type="smallBold" themeColor="primary" style={styles.drillName}>
+                Where {monthName}’s spending went
               </ThemedText>
+              <Ionicons name="arrow-forward" size={18} color={theme.primary} />
             </Pressable> : <ThemedText type="small" themeColor="textSecondary">Log a purchase or import charges to see your breakdown.</ThemedText>}
           </Card>
           <FadeInUp delay={60}>
             <Card>
-              <ThemedText type="smallBold">Spending trend · last 12 months</ThemedText>
-              <ExpandableChart
-                title="Spending trend"
-                subtitle="Monthly spending vs your plan"
-                renderExpanded={() => (
-                  <>
-                    <CategoryTrendChart
-                      points={spendTrend.points}
-                      avg={spendTrend.avg}
-                      target={spendTrend.target}
-                      height={300}
-                    />
-                    <ChartLegend showTarget={spendTrend.showTarget} />
-                    <ChartValueTable
-                      columns={['Month', 'Spent', 'vs plan']}
-                      highlightLast
-                      rows={report.series.map((point) => [
-                        point.label,
-                        formatMoney(point.value),
-                        `${point.value <= planTargets.total ? '−' : '+'}${formatMoney(
-                          Math.abs(point.value - planTargets.total)
-                        )}`,
-                      ])}
-                    />
-                  </>
-                )}>
-                <CategoryTrendChart
-                  points={spendTrend.points}
-                  avg={spendTrend.avg}
-                  target={spendTrend.target}
-                  height={150}
-                />
-                <ChartLegend showTarget={spendTrend.showTarget} />
-              </ExpandableChart>
+              <View style={styles.drillSheetHead}>
+                <ThemedText type="smallBold" style={styles.drillName}>Spending trend</ThemedText>
+                <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setSheet('trend')}>
+                  <ThemedText type="smallBold" themeColor="primary">Expand ↗</ThemedText>
+                </Pressable>
+              </View>
+              <ThemedText type="small" themeColor="textSecondary">Tap a month to see its spending.</ThemedText>
+              <CategoryTrendChart
+                points={spendTrend.points}
+                avg={spendTrend.avg}
+                target={spendTrend.target}
+                selectedIndex={report.series.findIndex(point => point.month === month)}
+                onMonth={index => showMonth(report.series[index].month)}
+                height={150}
+              />
+              <ChartLegend showTarget={spendTrend.showTarget} />
             </Card>
           </FadeInUp>
 
@@ -445,130 +471,153 @@ export default function LogbookScreen() {
             <CategoryTrendPager
               categories={categoryTrends}
               formatValue={compactMoney}
-              onPressCategory={(name) => {
-                setOpenCategory(name);
-                setOpenSub(null);
-              }}
+              selectedIndex={trendMonths.indexOf(month)}
+              onPressCategory={(name, index) => showMonth(index == null ? month : trendMonths[index], name)}
             />
           </FadeInUp>
 
-          <Modal
-            visible={openCategory !== null}
-            animationType="slide"
-            presentationStyle="pageSheet"
-            onRequestClose={() => setOpenCategory(null)}>
+          <Modal visible={sheet !== null} animationType="slide" presentationStyle="pageSheet"
+            onRequestClose={closeSheet}>
             <View style={[styles.drillSheet, { backgroundColor: theme.background }]}>
               <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.drillSheetSafe}>
                 <View style={styles.drillSheetHead}>
                   <View style={styles.drillSheetCopy}>
-                    <ThemedText type="section">{openCategory}</ThemedText>
+                    <ThemedText type="section">
+                      {sheet === 'months' ? 'Choose a month' : sheet === 'trend' ? 'Spending trend'
+                        : 'Where ' + monthName + '’s spending\u00a0went'}
+                    </ThemedText>
                     <ThemedText type="small" themeColor="textSecondary">
-                      Monthly spend and 3-mo average
-                      {drillTrend?.target ? ` · budget ${formatMoney(drillTrend.target)}/mo` : ''}
+                      {sheet === 'breakdown' ? formatMonth(month) + ' · ' + formatMoney(report.spendM, 2) + ' total'
+                        : 'Select a month to review its transactions.'}
                     </ThemedText>
                   </View>
-                  <Pressable
-                    onPress={() => setOpenCategory(null)}
-                    hitSlop={10}
-                    accessibilityRole="button"
-                    accessibilityLabel="Close category details"
-                    style={[
-                      styles.drillClose,
-                      { backgroundColor: theme.backgroundElement, borderColor: theme.border },
-                    ]}>
+                  <Pressable onPress={closeSheet} hitSlop={10} accessibilityRole="button"
+                    accessibilityLabel="Close report details"
+                    style={[styles.drillClose, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
                     <Ionicons name="close" size={20} color={theme.text} />
                   </Pressable>
                 </View>
-                <ScrollView
-                  showsVerticalScrollIndicator={false}
+                <ScrollView key={JSON.stringify([sheet, month, openCategory])} showsVerticalScrollIndicator={false}
                   contentContainerStyle={styles.drillSheetBody}>
-                  {drillTrend ? (
-                    <>
-                      <CategoryTrendChart
-                        points={drillTrend.points}
-                        avg={drillTrend.avg}
-                        target={drillTrend.target}
-                        height={240}
-                      />
-                      <ChartValueTable
-                        columns={['Month', 'Spent', '3-mo avg']}
-                        highlightLast
-                        rows={drillTrend.points.map((point, index) => {
-                          const avgValue = drillTrend.avg[index];
-                          return [
-                            point.label,
-                            formatMoney(point.value),
-                            avgValue === null ? '—' : formatMoney(avgValue),
-                          ];
-                        })}
-                      />
-                    </>
-                  ) : null}
-
-                  <ThemedText type="smallBold">
-                    Where {shortMonth(month)}&apos;s spending went
-                  </ThemedText>
-                  {drillDetail ? (
-                    drillDetail.subs.map((sub) => {
-                      const subKey = `${drillDetail.name}::${sub.name}`;
-                      const subOpen = openSub === subKey;
-                      return (
-                        <View key={subKey}>
-                          <Pressable
-                            onPress={() => setOpenSub(subOpen ? null : subKey)}
-                            style={({ pressed }) => [
-                              styles.drillSubRow,
-                              { opacity: pressed ? 0.7 : 1 },
-                            ]}>
-                            <View
-                              style={[
-                                styles.drillDotSmall,
-                                { backgroundColor: drillDetail.color, opacity: 0.55 },
-                              ]}
-                            />
-                            <ThemedText type="small" numberOfLines={1} style={styles.drillName}>
-                              {sub.name}
-                            </ThemedText>
-                            <ThemedText type="money" style={styles.drillSubValue}>
-                              {formatMoney(sub.value)}
-                            </ThemedText>
-                            <ThemedText
-                              type="small"
-                              themeColor="textSecondary"
-                              style={styles.drillChevron}>
-                              {subOpen ? '▾' : '▸'}
-                            </ThemedText>
-                          </Pressable>
-                          {subOpen
-                            ? sub.transactions.map((transaction) => (
-                                <View key={transaction.id} style={styles.drillTxnRow}>
-                                  <ThemedText
-                                    type="small"
-                                    themeColor="textSecondary"
-                                    numberOfLines={1}
-                                    style={styles.drillName}>
-                                    {transaction.item} · {dayOfMonthLabel(transaction.date)}
-                                  </ThemedText>
-                                  <ThemedText type="small" style={styles.txnAmount}>
-                                    {formatMoney(transaction.amount, 2)}
-                                  </ThemedText>
-                                </View>
-                              ))
-                            : null}
+                  {sheet === 'months' ? (
+                    base.months.length ? [...base.months].reverse().map(value => (
+                      <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: value === month }}
+                        onPress={() => showMonth(value)}
+                        style={[styles.summaryLink, { backgroundColor: value === month ? theme.backgroundSelected : theme.backgroundElement }]}>
+                        <ThemedText type="smallBold" style={styles.drillName}>{formatMonth(value)}</ThemedText>
+                        <ThemedText type="money">{formatMoney(base.spends.find(row => row.month === value)?.total ?? 0, 2)}</ThemedText>
+                        <Ionicons name="chevron-forward" size={16} color={theme.primary} />
+                      </Pressable>
+                    )) : <ThemedText>No transactions yet.</ThemedText>
+                  ) : sheet === 'trend' ? <>
+                    <CategoryTrendChart points={spendTrend.points} avg={spendTrend.avg}
+                      target={spendTrend.target} height={240}
+                      selectedIndex={report.series.findIndex(point => point.month === month)}
+                      onMonth={index => showMonth(report.series[index].month)} />
+                    <ChartLegend showTarget={spendTrend.showTarget} />
+                    <ChartValueTable columns={['Month', 'Spent', 'vs plan']}
+                      selectedIndex={report.series.findIndex(point => point.month === month)}
+                      onSelectRow={index => showMonth(report.series[index].month)}
+                      rows={report.series.map(point => [
+                        point.label, formatMoney(point.value, 2),
+                        formatMoney(point.value - planTargets.total, 2),
+                      ])} />
+                  </> : sheet === 'breakdown' ? <>
+                    <View style={styles.tickerRow}>
+                      <MonthTicker months={base.months} value={month} formatLabel={formatMonth}
+                        onChange={value => showMonth(value, openCategory)} onPick={() => setSheet('months')} />
+                    </View>
+                    {notice ? <ThemedText type="smallBold" themeColor="success" accessibilityLiveRegion="polite">
+                      {notice}
+                    </ThemedText> : null}
+                    {openCategory != null ? <>
+                      <Pressable accessibilityRole="button" onPress={() => showMonth(month)} hitSlop={6}>
+                        <ThemedText type="smallBold" themeColor="primary">‹ All categories</ThemedText>
+                      </Pressable>
+                      <Card>
+                        <View style={styles.drillSheetHead}>
+                          <ThemedText type="section" style={styles.drillName}>{openCategory}</ThemedText>
+                          <ThemedText type="money">{formatMoney(drillDetail?.value ?? 0, 2)}</ThemedText>
                         </View>
-                      );
-                    })
-                  ) : (
-                    <ThemedText type="small" themeColor="textSecondary">
-                      No {openCategory} spending in {shortMonth(month)}.
-                    </ThemedText>
-                  )}
-                  {drillDetail ? (
-                    <ThemedText type="small" themeColor="textSecondary">
-                      Tap a subcategory to see its transactions.
-                    </ThemedText>
-                  ) : null}
+                        {drillDetail ? <ThemedText type="small" themeColor="textSecondary">
+                          Open a budget line, then tap a transaction to correct it.
+                        </ThemedText> : <ThemedText type="small">No spending here in {formatMonth(month)}.</ThemedText>}
+                        {drillDetail?.subs.map(sub => {
+                          const key = openCategory + '::' + sub.name;
+                          const expanded = openSub === null ? drillDetail.subs.length === 1 : key === openSub;
+                          return <View key={key}>
+                            <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+                              onPress={() => setOpenSub(expanded ? '' : key)} style={styles.drillSubRow}>
+                              <View style={[styles.drillDotSmall, { backgroundColor: drillDetail.color }]} />
+                              <ThemedText type="smallBold" style={styles.drillName}>{sub.name}</ThemedText>
+                              <ThemedText type="money" style={styles.drillSubValue}>{formatMoney(sub.value, 2)}</ThemedText>
+                              <Ionicons name={expanded ? 'chevron-down' : 'chevron-forward'} size={16} color={theme.textSecondary} />
+                            </Pressable>
+                            {expanded && sub.transactions.map(txn => (
+                              <Pressable key={txn.id} accessibilityRole="button"
+                                accessibilityLabel={`Edit ${txn.item}, ${dayOfMonthLabel(txn.date)}, ${formatMoney(txn.amount, 2)}`}
+                                onPress={() => {
+                                  const row = transactions.find(entry => entry.id === txn.id);
+                                  if (row) setEditor(reportDraft(row));
+                                }}
+                                style={({ pressed }) => [styles.drillTxnRow, {
+                                  borderTopWidth: StyleSheet.hairlineWidth, borderColor: theme.border,
+                                  backgroundColor: pressed ? theme.backgroundSelected : 'transparent',
+                                }]}>
+                                <View style={styles.drillName}>
+                                  <ThemedText type="small" numberOfLines={2}>{txn.item}</ThemedText>
+                                  <ThemedText type="small" themeColor="textSecondary">{dayOfMonthLabel(txn.date)}</ThemedText>
+                                </View>
+                                <ThemedText type="smallBold" style={styles.txnAmount}>{formatMoney(txn.amount, 2)}</ThemedText>
+                                <Ionicons name="pencil-outline" size={16} color={theme.primary} />
+                              </Pressable>
+                            ))}
+                          </View>;
+                        })}
+                      </Card>
+                      {drillTrend && <Card>
+                        <ThemedText type="smallBold">Monthly spending · tap to change month</ThemedText>
+                        <CategoryTrendChart points={drillTrend.points} avg={drillTrend.avg}
+                          target={drillTrend.target} height={175} selectedIndex={trendMonths.indexOf(month)}
+                          onMonth={index => showMonth(trendMonths[index], openCategory)} />
+                        <ChartValueTable columns={['Month', 'Spent', '3-mo avg']}
+                          selectedIndex={trendMonths.indexOf(month)}
+                          onSelectRow={index => showMonth(trendMonths[index], openCategory)}
+                          rows={drillTrend.points.map((point, index) => {
+                            const avg = drillTrend.avg[index];
+                            return [point.label, formatMoney(point.value, 2), avg == null ? '—' : formatMoney(avg, 2)];
+                          })} />
+                      </Card>}
+                    </> : report.categories.length ? <Card>
+                      <ThemedText type="small" themeColor="textSecondary">Select a category to review and edit its charges.</ThemedText>
+                      {report.categories.map(category => (
+                        <Pressable key={category.name} accessibilityRole="button"
+                          onPress={() => showMonth(month, category.name)} style={styles.drillSubRow}>
+                          <View style={[styles.drillDotSmall, { backgroundColor: category.color }]} />
+                          <View style={styles.drillName}>
+                            <ThemedText type="smallBold">{category.name}</ThemedText>
+                            {report.showShares && <View style={[styles.shareTrack, { backgroundColor: theme.backgroundSelected }]}>
+                              <View style={{ height: 4, backgroundColor: category.color, width: `${100 * category.value / report.spendM}%` }} />
+                            </View>}
+                          </View>
+                          <View style={{ alignItems: 'flex-end' }}>
+                            <ThemedText type="money">{formatMoney(category.value, 2)}</ThemedText>
+                            {report.showShares && <ThemedText type="small" themeColor="textSecondary">
+                              {Math.round(100 * category.value / report.spendM)}%
+                            </ThemedText>}
+                          </View>
+                          <Ionicons name="chevron-forward" size={16} color={theme.primary} />
+                        </Pressable>
+                      ))}
+                    </Card> : <ThemedText>No spending recorded in {formatMonth(month)}.</ThemedText>}
+                  </> : null}
                 </ScrollView>
+                {editor && <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
+                  {editing ? <TransactionEditorModal embedded bank={editing.source === 'bank'} refund={editing.moneyOut < 0}
+                    draft={editor} options={options} onChange={setEditor} onClose={() => setEditor(null)} onSave={save} />
+                    : <Card><ThemedText>This entry is no longer available.</ThemedText>
+                      <Pressable onPress={closeSheet}><ThemedText type="smallBold">Close</ThemedText></Pressable></Card>}
+                </View>}
               </SafeAreaView>
             </View>
           </Modal>
@@ -803,11 +852,20 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
-  drillChevron: {
-    width: 14,
-    textAlign: 'center',
+  summaryLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    padding: Spacing.three,
+    borderRadius: 12,
+  },
+  shareTrack: {
+    marginTop: 5,
+    borderRadius: 2,
+    overflow: 'hidden',
   },
   drillSubRow: {
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,
@@ -820,8 +878,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.two,
-    paddingVertical: 3,
-    paddingLeft: Spacing.four,
+    minHeight: 48,
+    paddingVertical: Spacing.two,
+    paddingLeft: Spacing.two,
   },
   txnAmount: {
     fontVariant: ['tabular-nums'],

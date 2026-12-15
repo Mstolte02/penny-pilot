@@ -17,6 +17,7 @@ type MemoryRow = {
   subcategory: string | null;
   categorySource?: string;
   needsReview?: boolean;
+  singleEntry?: boolean;
 };
 
 export function normalizeMerchantKey(item: string) {
@@ -41,7 +42,7 @@ export function rememberedMerchantChoice(transactions: MemoryRow[], merchant: st
   const counts = new Map<string, { category: string; subcategory: string | null; count: number }>();
   for (const transaction of transactions) {
     if (transaction.type !== 'expense' || transaction.source === 'sample') continue;
-    if (transaction.needsReview) continue;
+    if (transaction.needsReview || transaction.singleEntry) continue;
     if (!transaction.category || transaction.category === 'Uncategorized') continue;
     if (transaction.source === 'bank' && transaction.categorySource !== 'user') continue;
     if (normalizeMerchantKey(transaction.item) !== key) continue;

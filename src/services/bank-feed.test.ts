@@ -1,3 +1,5 @@
+import { reportCorrection, reportDraft } from '@/domain/report-edit';
+import { rememberedMerchantChoice } from '@/services/merchant-memory';
 import {
   bankRowNeedsReview,
   buildBankTransactions,
@@ -34,6 +36,22 @@ function row(patch: Partial<BankFeedRow> & Pick<BankFeedRow, 'id'>): BankFeedRow
 }
 
 describe('bank feed mapping', () => {
+  test('a one-off report correction survives sync without teaching a rule for other charges', () => {
+    const feed = [row({ id: '1' }), row({ id: '2' })];
+    const original = buildBankTransactions(feed, [], [groceries], () => null);
+    const patch = reportCorrection(original[0], {
+      ...reportDraft(original[0]), merchantName: 'Override', amount: '900',
+      date: '2026-03-03', category: 'Home', subcategory: 'Cleaning',
+    });
+    const edited = { ...original[0], ...patch };
+    expect(edited).toMatchObject({ amount: -42.5, item: 'Kroger', date: '2026-06-02' });
+    const synced = buildBankTransactions(feed, [edited, original[1]], [groceries],
+      name => rememberedMerchantChoice([edited], name));
+    expect(synced[0]).toMatchObject({ category: 'Home', subcategory: 'Cleaning', singleEntry: true });
+    expect(synced[1].category).toBe('Food');
+    expect(rememberedMerchantChoice(synced, 'Kroger')).toBeNull();
+  });
+
   test('maps a grocery charge onto the matching budget line', () => {
     const [transaction] = buildBankTransactions([row({ id: 'g1' })], [], [groceries], () => null);
     expect(transaction).toMatchObject({

@@ -52,6 +52,8 @@ export type CategoryTrend = {
 };
 
 type CategoryTrendChartProps = {
+  onMonth?: (index: number) => void;
+  selectedIndex?: number;
   points: CategoryTrendPoint[];
   avg: (number | null)[];
   target?: number;
@@ -74,6 +76,8 @@ export function CategoryTrendChart({
   avg,
   target,
   height = 116,
+  onMonth,
+  selectedIndex,
   formatValue = compactMoney,
 }: CategoryTrendChartProps) {
   const theme = useTheme();
@@ -87,7 +91,7 @@ export function CategoryTrendChart({
   // would squash every bar flat; the drill-down still prints it.
   const showTarget = target !== undefined && target > 0 && target <= dataMax * 1.3;
   const max = showTarget ? Math.max(dataMax, target) : dataMax;
-  const hasData = values.some((value) => value > 0);
+  const hasData = values.some((value) => value !== 0);
 
   // Heat spreads across the card's own min→max spend, so the cheapest month is
   // teal and the priciest brick. Near-flat categories (rent) compress toward the
@@ -112,7 +116,7 @@ export function CategoryTrendChart({
     for (let index = 0; index < avg.length - 1; index += 1) {
       const a = avg[index];
       const b = avg[index + 1];
-      if (a === null || b === null) continue;
+      if (a === null || b === null || a < 0 || b < 0) continue;
       const x1 = xFor(index);
       const y1 = yFor(a);
       const dx = xFor(index + 1) - x1;
@@ -166,6 +170,10 @@ export function CategoryTrendChart({
                     ]}
                   />
                 </>
+              ) : point.value < 0 ? (
+                <ThemedText type="smallBold" numberOfLines={1} style={[styles.barValueText, { color: theme.success }]}>
+                  {formatValue(point.value)}
+                </ThemedText>
               ) : null}
             </View>
           );
@@ -212,6 +220,20 @@ export function CategoryTrendChart({
           </ThemedText>
         ))}
       </View>
+      {onMonth && <View style={[StyleSheet.absoluteFill, { flexDirection: 'row' }]}>
+        {points.map((point, index) => (
+          <Pressable key={point.label} accessibilityRole="button"
+            accessibilityLabel={`View spending for ${point.label}, ${formatValue(point.value)}`}
+            accessibilityState={{ selected: selectedIndex === index }}
+            onPress={() => onMonth(index)}
+            style={({ pressed }) => ({
+              flex: 1, borderBottomWidth: 3,
+              borderBottomColor: selectedIndex === index || pressed ? theme.primary : 'transparent',
+              backgroundColor: pressed ? theme.backgroundSelected : 'transparent',
+              opacity: pressed ? 0.5 : 1,
+            })} />
+        ))}
+      </View>}
     </View>
   );
 }
@@ -261,9 +283,11 @@ type CategoryTrendCardProps = {
   trend: CategoryTrend;
   formatValue?: (value: number) => string;
   onPress?: () => void;
+  onMonth?: (index: number) => void;
+  selectedIndex?: number;
 };
 
-export function CategoryTrendCard({ trend, formatValue, onPress }: CategoryTrendCardProps) {
+export function CategoryTrendCard({ trend, formatValue, onPress, onMonth, selectedIndex }: CategoryTrendCardProps) {
   const theme = useTheme();
   const dataMax = Math.max(
     ...trend.points.map((point) => point.value),
@@ -273,23 +297,22 @@ export function CategoryTrendCard({ trend, formatValue, onPress }: CategoryTrend
   const showTarget = trend.target !== undefined && trend.target > 0 && trend.target <= dataMax * 1.3;
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Open ${trend.name} spending`}
-      onPress={onPress}
-      style={({ pressed }) => [styles.cardWrap, { opacity: pressed ? 0.75 : 1 }]}>
+    <View style={styles.cardWrap}>
       <Card style={styles.card}>
-        <View style={styles.cardHead}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`View details for ${trend.name}`}
+          onPress={onPress} style={styles.cardHead}>
           <ThemedText type="smallBold" numberOfLines={1} style={styles.cardTitle}>
             {trend.name}
           </ThemedText>
           <View style={[styles.drillPill, { backgroundColor: theme.backgroundSelected }]}>
             <ThemedText type="small" numberOfLines={1} style={{ color: theme.secondary, fontSize: 10.5 }}>
-              tap to drill down →
+              View details →
             </ThemedText>
           </View>
-        </View>
+        </Pressable>
         <CategoryTrendChart
+          onMonth={onMonth}
+          selectedIndex={selectedIndex}
           points={trend.points}
           avg={trend.avg}
           target={trend.target}
@@ -297,21 +320,22 @@ export function CategoryTrendCard({ trend, formatValue, onPress }: CategoryTrend
         />
         <ChartLegend showTarget={showTarget} />
       </Card>
-    </Pressable>
+    </View>
   );
 }
 
 type CategoryTrendPagerProps = {
   categories: CategoryTrend[];
   formatValue?: (value: number) => string;
-  onPressCategory?: (name: string) => void;
+  onPressCategory?: (name: string, index?: number) => void;
+  selectedIndex?: number;
 };
 
 /**
  * One category card at a time: swipe (or tap a dot) to move between categories
  * instead of scrolling down through a stack of cards.
  */
-export function CategoryTrendPager({ categories, formatValue, onPressCategory }: CategoryTrendPagerProps) {
+export function CategoryTrendPager({ categories, formatValue, onPressCategory, selectedIndex }: CategoryTrendPagerProps) {
   const theme = useTheme();
   const scrollRef = useRef<ScrollView>(null);
   const [width, setWidth] = useState(0);
@@ -351,6 +375,8 @@ export function CategoryTrendPager({ categories, formatValue, onPressCategory }:
             <View key={trend.name} style={{ width }}>
               <CategoryTrendCard
                 trend={trend}
+                selectedIndex={selectedIndex}
+                onMonth={onPressCategory ? index => onPressCategory(trend.name, index) : undefined}
                 formatValue={formatValue}
                 onPress={onPressCategory ? () => onPressCategory(trend.name) : undefined}
               />

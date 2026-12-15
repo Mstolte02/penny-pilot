@@ -90,10 +90,14 @@ export function ChartValueTable({
   columns,
   rows,
   highlightLast,
+  selectedIndex,
+  onSelectRow,
 }: {
   columns: string[];
   rows: string[][];
   highlightLast?: boolean;
+  selectedIndex?: number;
+  onSelectRow?: (index: number) => void;
 }) {
   const theme = useTheme();
 
@@ -113,12 +117,17 @@ export function ChartValueTable({
       {rows.map((row, rowIndex) => {
         const isLast = rowIndex === rows.length - 1;
         return (
-          <View
+          <Pressable
+            disabled={!onSelectRow}
+            accessibilityRole={onSelectRow ? 'button' : undefined}
+            accessibilityState={onSelectRow ? { selected: selectedIndex === rowIndex } : undefined}
+            onPress={() => onSelectRow?.(rowIndex)}
             key={rowIndex}
             style={[
               styles.tableRow,
               { borderTopWidth: 1, borderTopColor: theme.border },
-              highlightLast && isLast && { backgroundColor: theme.backgroundSelected },
+              ((highlightLast && isLast) || selectedIndex === rowIndex) && { backgroundColor: theme.backgroundSelected },
+              onSelectRow && { minHeight: 44 },
             ]}>
             {row.map((cell, cellIndex) => (
               <ThemedText
@@ -133,7 +142,7 @@ export function ChartValueTable({
                 {cell}
               </ThemedText>
             ))}
-          </View>
+          </Pressable>
         );
       })}
     </View>

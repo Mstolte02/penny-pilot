@@ -464,6 +464,7 @@ export function buildBankTransactions(
       subcategory: choice.subcategory,
       type,
       source: 'bank' as const,
+      ...(previous?.singleEntry ? { singleEntry: true } : {}),
       categorySource,
       needsReview: bankRowNeedsReview(type, categorySource, row.pfcConfidence),
       pending: row.pending || undefined,

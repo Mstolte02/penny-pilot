@@ -68,6 +68,8 @@ export type StoredTransaction = MobileTransaction & {
   source: TransactionSource;
   /** Bank rows only: where the category came from ("user" survives every re-sync). */
   categorySource?: CategorySource;
+  /** Single-entry correction, excluded from merchant rules. */
+  singleEntry?: boolean;
   /** Bank rows only: the charge has not posted yet. */
   pending?: boolean;
   /**
@@ -649,10 +651,16 @@ export function FinanceProvider({ children }: PropsWithChildren) {
             if (!imported || row.categorySource === 'user') return row;
             return {
               ...row,
+              // A matched import has the same amount and direction. Preserve a
+              // report correction even when the feed called it a different type.
+              ...(imported.singleEntry && {
+                singleEntry: true, type: imported.type,
+                moneyIn: imported.moneyIn, moneyOut: imported.moneyOut,
+              }),
               category: imported.category,
               subcategory: imported.subcategory,
               categorySource: 'user' as const,
-              needsReview: false,
+              needsReview: imported.singleEntry ? imported.needsReview : false,
             };
           })
         : merged.transactions;
@@ -1221,11 +1229,10 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       updateTransaction: (id, patch) =>
         setTransactions((previous) => {
           const target = previous.find((transaction) => transaction.id === id);
-          // A patch that names its own categorySource is a restore (Undo): it is kept as
-          // given and does not spread to the merchant's other rows.
-          const restoring = patch.categorySource !== undefined;
+          // Undo and report corrections supply their own source and apply only to this row.
+          const singleRow = patch.categorySource !== undefined;
           const recategorized =
-            !restoring &&
+            !singleRow &&
             target?.source === 'bank' &&
             patch.category !== undefined &&
             patch.category !== 'Uncategorized';
@@ -1236,7 +1243,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
               // next sync would add it a second time.
               const sourcePatch = transaction.source === 'bank' ? { source: 'bank' as const } : {};
               return recategorized
-                ? { ...transaction, ...patch, ...sourcePatch, categorySource: 'user' as const }
+                ? { ...transaction, ...patch, ...sourcePatch, singleEntry: false, categorySource: 'user' as const }
                 : { ...transaction, ...patch, ...sourcePatch };
             }
             if (

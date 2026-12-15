@@ -214,6 +214,7 @@ type SortedRow = {
   category: string;
   subcategory: string | null;
   categorySource?: string;
+  singleEntry?: boolean;
   needsReview?: boolean;
 };
 
@@ -224,7 +225,7 @@ type SortedRow = {
 export function sortingExamples(transactions: SortedRow[], limit = 40) {
   const byKey = new Map<string, { merchant: string; count: number; choices: Map<string, number> }>();
   for (const row of transactions) {
-    if (row.type !== 'expense' || row.source === 'sample' || row.needsReview) continue;
+    if (row.type !== 'expense' || row.source === 'sample' || row.singleEntry || row.needsReview) continue;
     if (!row.category || row.category === 'Uncategorized') continue;
     if (row.source === 'bank' && row.categorySource !== 'user') continue;
     if (needsOneAtATime(row.item)) continue;

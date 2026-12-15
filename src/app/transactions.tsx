@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Keyboard,
   Modal,
   Platform,
@@ -58,6 +59,10 @@ import {
   yearlyFromCharges,
   yearlyFromStreams,
 } from '@/domain/set-aside';
+import { listUpcomingBills } from '@/domain/lifetime-utility';
+import { daysFrom } from '@/domain/daily-plan';
+import { requestReminderPermission, scheduleCurrentReminders } from '@/services/local-reminders';
+import { usePlanClock } from '@/services/safe-to-spend';
 import { formatMoney, todayLocal } from '@/domain/mobile-finance';
 import { useTheme } from '@/hooks/use-theme';
 import { env } from '@/config/env';
@@ -223,14 +228,15 @@ export default function TransactionsScreen() {
   const [showFormatHelp, setShowFormatHelp] = useState(false);
   const [showRecent, setShowRecent] = useState(false);
 
+  const now = usePlanClock();
   const setAsides = useMemo(
     () =>
       mergeSetAsides(
         yearlyFromStreams(recurringStreams),
         yearlyFromCharges(storeTransactions),
-        plannedSetAsides(plannedExpenses)
+        plannedSetAsides(plannedExpenses, now)
       ),
-    [plannedExpenses, recurringStreams, storeTransactions]
+    [plannedExpenses, recurringStreams, storeTransactions, now]
   );
 
   const subscriptions = useMemo(() => {
@@ -367,7 +373,7 @@ export default function TransactionsScreen() {
     }
   }, []);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     AsyncStorage.getItem(BILL_REMINDERS_KEY)
       .then((value) => {
         if (value) setBillReminders(JSON.parse(value) as Record<string, boolean>);
@@ -380,13 +386,23 @@ export default function TransactionsScreen() {
         if (Array.isArray(parsed)) setSetAsideOff(parsed.filter((id) => typeof id === 'string'));
       })
       .catch(() => {});
-  }, []);
+  }, []));
 
-  const toggleBillReminder = (name: string) => {
-    setBillReminders((current) => {
-      const next = { ...current, [name]: !current[name] };
-      AsyncStorage.setItem(BILL_REMINDERS_KEY, JSON.stringify(next)).catch(() => {});
-      return next;
+  const toggleBillReminder = async (name: string) => {
+    if (Platform.OS === 'web') {
+      Alert.alert('Bill reminders', 'Use the Penny Pilot mobile app for reminders.');
+      return;
+    }
+    if (!billReminders[name] && !(await requestReminderPermission())) {
+      Alert.alert('Notifications are off', 'Allow Penny Pilot notifications in your device settings.');
+      return;
+    }
+    const next = { ...billReminders, [name]: !billReminders[name] };
+    await AsyncStorage.setItem(BILL_REMINDERS_KEY, JSON.stringify(next));
+    setBillReminders(next);
+    await scheduleCurrentReminders({
+      bills: listUpcomingBills(new Date().getDate(), planLines, storeTransactions),
+      paceCategory: null, goalNote: null,
     });
   };
 
@@ -414,9 +430,10 @@ export default function TransactionsScreen() {
           kind: 'expense',
         });
       }
+      router.setParams({ add: '', review: '' });
     }, 0);
     return () => clearTimeout(timeout);
-  }, [params.add, params.review]);
+  }, [params.add, params.review, router]);
 
   const openManualEditor = (transaction?: StoredTransaction) => {
     setEditor({
@@ -426,6 +443,7 @@ export default function TransactionsScreen() {
       date: transaction?.date ?? todayLocal(),
       merchantName: transaction?.item ?? '',
       category: transaction?.category ?? 'Uncategorized',
+      subcategory: transaction?.subcategory,
       amount: transaction ? String(Math.abs(transaction.amount)) : '',
       kind:
         transaction?.type === 'income'
@@ -453,7 +471,7 @@ export default function TransactionsScreen() {
         moneyOut: isExpense || isTransfer ? amount : 0,
         amount: isExpense || isTransfer ? -amount : amount,
         category: isTransfer ? 'Transfers' : isExpense ? category : 'Income',
-        subcategory: isTransfer ? 'Transfers' : null,
+        subcategory: isTransfer ? 'Transfers' : isExpense ? editor.subcategory ?? null : null,
         type: isTransfer ? 'transfer' : isExpense ? 'expense' : 'income',
         source: 'manual',
         needsReview: false,
@@ -718,7 +736,7 @@ export default function TransactionsScreen() {
                   <ThemedText type="smallBold">Manual & imported</ThemedText>
                   <ThemedText type="small" themeColor="textSecondary">
                     Import a CSV or Excel export from your bank, or add cash and Venmo by hand.
-                    Everything goes into your reports and the Logbook. This tab is for reviewing.
+                    Review charges here or open your monthly report from Month.
                   </ThemedText>
                 </View>
               </View>
@@ -822,7 +840,7 @@ export default function TransactionsScreen() {
                     : null}
                   {showRecent ? (
                     <ThemedText type="small" themeColor="textSecondary">
-                      Tap an entry to fix it. The full history is in the Logbook.
+                      Tap an entry to fix it. See your monthly report in Month.
                     </ThemedText>
                   ) : null}
                 </>
@@ -884,7 +902,7 @@ export default function TransactionsScreen() {
             )}
             <PillButton
               onPress={() =>
-                setExpenseDraft({ name: '', amount: '', date: todayLocal().slice(0, 8) + '01' })
+                setExpenseDraft({ name: '', amount: '', date: daysFrom(new Date(), 30) })
               }>
               Add one Penny missed
             </PillButton>
@@ -1063,6 +1081,7 @@ export default function TransactionsScreen() {
       />
       <TransactionEditorModal
         draft={editor}
+        options={categoryOptions}
         onChange={setEditor}
         onClose={() => setEditor(null)}
         onSave={saveEditor}
@@ -1160,6 +1179,7 @@ export default function TransactionsScreen() {
             id: `planned-${Date.now()}`,
             name: expenseDraft.name.trim(),
             date: expenseDraft.date,
+            startMonth: todayLocal().slice(0, 7),
             amount,
           };
           setPlannedExpenses((current) => [...current, next]);

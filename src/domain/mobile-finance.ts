@@ -144,8 +144,7 @@ export type SafeToSpend = {
   perDay: number;
   dailyTarget: number;
   /**
-   * True when nothing is known about this month before today (no bank rows, no logged
-   * spends). Then only the days that are left get their share of the flexible money.
+   * True when the plan has been scaled to a partial month.
    */
   prorated: boolean;
 };
@@ -153,6 +152,7 @@ export type SafeToSpend = {
 export type SafeToSpendOptions = {
   /** Monthly slice of the yearly and planned costs that are turned on. */
   monthlySetAside?: number;
+  manualStart?: string;
   /**
    * Merchants of yearly costs that are turned on. Their charges come out of the
    * set-aside, so they do not also count against the flexible money.
@@ -192,18 +192,17 @@ export function safeToSpendToday(
   const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const today = todayLocal(now);
 
-  const variablePairs: [string, string][] = [];
+  const fixedNames = new Set<string>();
+  const fixedPairs: [string, string][] = [];
   let flexBudget = 0;
   for (const section of plan.sections) {
     for (const line of section.lines) {
-      if (line.type !== 'variable') continue;
       const amount = Number(line.monthly);
-      if (Number.isFinite(amount) && amount > 0) flexBudget += amount;
-      if (line.match?.length) {
-        variablePairs.push(...line.match);
-      } else {
-        variablePairs.push([section.title, line.name]);
-      }
+      if (line.type === 'fixed') {
+        fixedNames.add(line.name);
+        if (line.match?.length) fixedPairs.push(...line.match);
+        else fixedPairs.push([section.title, line.name]);
+      } else if (Number.isFinite(amount) && amount > 0) flexBudget += amount;
     }
   }
 
@@ -211,10 +210,11 @@ export function safeToSpendToday(
   const isFlexible = (transaction: MobileTransaction) => {
     if (transaction.type !== 'expense') return false;
     if (setAsideMerchants.size > 0 && setAsideMerchants.has(spendKey(transaction.item ?? ''))) return false;
-    // Unsorted money out counts now. Unsorted money in (a Venmo payback) waits for review.
-    if (!transaction.category || transaction.category === 'Uncategorized') return transaction.moneyOut > 0;
-    const sub = transaction.subcategory ?? 'Uncategorized';
-    return variablePairs.some(
+    // A manual or newly categorized expense may have no matching plan line.
+    // Only exclude payments accounted for by the fixed bill ledger.
+    if (fixedNames.has(transaction.item)) return false;
+    const sub = transaction.subcategory ?? '';
+    return !fixedPairs.some(
       ([category, subcategory]) =>
         transaction.category === category &&
         (sub === subcategory || sub.startsWith(`${subcategory}:`))
@@ -234,8 +234,13 @@ export function safeToSpendToday(
 
   // With no record of the days already gone, the full month's money would be squeezed
   // into the days that are left. Give those days only their share instead.
-  const prorated = dayOfMonth > 1 && !thisMonth.some((transaction) => transaction.date < today);
-  const share = prorated ? daysLeft / totalDays : 1;
+  const start = settings.manualStart;
+  const partial = start && start.slice(0, 7) === month && start <= today &&
+    !thisMonth.some(row => row.date < start);
+  const firstDay = partial ? Number(start.slice(8, 10))
+    : thisMonth.some(row => row.date < today) ? 1 : dayOfMonth;
+  const prorated = firstDay > 1;
+  const share = prorated ? (totalDays - firstDay + 1) / totalDays : 1;
   const remaining = (flexBudget - setAside) * share - flexSpent;
 
   return {

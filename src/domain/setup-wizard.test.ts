@@ -32,7 +32,8 @@ describe('setup flow steps', () => {
     expect(canLeaveBankStep({ transactionCount: 3, manualReady: false })).toBe(true);
     expect(canLeaveBankStep({ transactionCount: 0, manualReady: true })).toBe(true);
     expect(manualBankReady(0, 1200)).toBe(false);
-    expect(manualBankReady(4000, 0)).toBe(false);
+    expect(manualBankReady(4000, 0)).toBe(true);
+    expect(manualBankReady(4000, -1)).toBe(false);
     expect(manualBankReady(4000, 1500)).toBe(true);
   });
 

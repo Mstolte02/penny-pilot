@@ -25,7 +25,7 @@ import {
   type DraftLine,
 } from '@/domain/budget-draft';
 import type { GoalKind, SetupPreferences } from '@/domain/finance';
-import { formatMoney } from '@/domain/mobile-finance';
+import { formatMoney, todayLocal } from '@/domain/mobile-finance';
 import {
   SET_ASIDE_OFF_KEY,
   mergeSetAsides,
@@ -83,6 +83,8 @@ export default function SetupScreen() {
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const [variablePay, setVariablePay] = useState(false);
   const [payText, setPayText] = useState('');
   const [billText, setBillText] = useState('');
   const [billName, setBillName] = useState('Rent');
@@ -109,9 +111,13 @@ export default function SetupScreen() {
     [realTransactions, recurringStreams]
   );
   const agreed = agreedOverride ?? consentStatus === 'granted';
-  const pay = parseAmount(payText);
-  const mainBill = parseAmount(billText);
-  const manualReady = manualBankReady(pay, mainBill);
+  const readMoney = (text: string) => {
+    const clean = text.trim().replace(/^\$/, '').replace(/,/g, '');
+    return /^\d+(\.\d{0,2})?$/.test(clean) ? Number(clean) : NaN;
+  };
+  const pay = readMoney(payText);
+  const mainBill = billText.trim() ? readMoney(billText) : 0;
+  const manualReady = manualBankReady(pay, mainBill) && pay >= 1;
   const bankReady = canLeaveBankStep({
     transactionCount: realTransactions.length,
     manualReady,
@@ -149,7 +155,9 @@ export default function SetupScreen() {
             savedStep = null;
           }
         }
-        setStep(resolveWizardStep({ savedStep, savedVersion, signedIn: session.hasSession }));
+        const resume = resolveWizardStep({ savedStep, savedVersion, signedIn: session.hasSession });
+        // Unsaved manual amounts live only on this screen.
+        setStep(resume === DRAFT_STEP ? BANK_CONNECT_STEP : resume);
         setHydrated(true);
       })
       .catch(() => {
@@ -360,8 +368,12 @@ export default function SetupScreen() {
     }
 
     setPlanLines(approved);
-    if (usedManual && pay > 0) {
-      setLifeProfile((current) => ({ ...current, monthlyTakeHome: Math.round(pay) }));
+    if (incomeMonthly > 0) {
+      setLifeProfile(current => ({
+        ...current,
+        manualStart: usedManual ? todayLocal() : undefined,
+        monthlyTakeHome: usedManual ? Math.round(incomeMonthly) : current.monthlyTakeHome ?? Math.round(incomeMonthly),
+      }));
     }
     const suggestionLines = suggestion.lines.map((line) => ({
       id: `${line.section}::${line.name}`,
@@ -410,11 +422,24 @@ export default function SetupScreen() {
           {step === SIGN_IN_STEP ? (
             <View style={styles.stack}>
               <ThemedText type="title" style={styles.center}>
-                Penny
+                Penny Pilot
               </ThemedText>
               <ThemedText style={styles.center} themeColor="textSecondary">
-                Sign in and Penny will build a budget from your bank. We never see your bank password.
+                See what fits today, plan for bills and check a purchase before you buy. Bank linking is optional.
               </ThemedText>
+              <Pressable accessibilityRole="button" accessibilityState={{ expanded: preview }}
+                style={{ paddingVertical: 8 }} onPress={() => setPreview(value => !value)}>
+                <ThemedText type="smallBold" themeColor="primary" style={styles.center}>
+                  {preview ? 'Close example' : 'Preview a day with Penny  ▾'}
+                </ThemedText>
+              </Pressable>
+              {preview && <Card>
+                <ThemedText type="eyebrow">Example · 10 days left</ThemedText>
+                <ThemedText type="title">$32 a day</ThemedText>
+                <ThemedText type="small">You have $380 left after bills. Reserving $60 for car insurance leaves $320 for the next 10 days.</ThemedText>
+                <ThemedText type="smallBold">What if dinner costs $40?</ThemedText>
+                <ThemedText type="small">That leaves $280, or $28 a day including today.</ThemedText>
+              </Card>}
               <Pressable
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: agreed }}
@@ -475,10 +500,10 @@ export default function SetupScreen() {
           {step === BANK_CONNECT_STEP ? (
             <View style={styles.stack}>
               <ThemedText type="title" style={styles.center}>
-                Connect your bank
+                Start your budget
               </ThemedText>
               <BankLinkButton
-                label="Connect"
+                label="Connect a bank"
                 onStart={() => setReading(true)}
                 onConnected={() => {
                   setReading(true);
@@ -517,16 +542,20 @@ export default function SetupScreen() {
                 </PillButton>
               ) : (
                 <Card>
-                  <ThemedText type="smallBold">No bank and no file yet?</ThemedText>
+                  <ThemedText type="smallBold">Start without linking a bank</ThemedText>
                   <ThemedText type="small" themeColor="textSecondary">
-                    Two numbers are enough for a first budget. You can connect a bank later.
+                    {variablePay ? 'Use the amount you can count on this month. Include pay already received.' : 'Enter take-home pay for this month and your largest fixed bill, if any.'}
                   </ThemedText>
+                  <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: variablePay }}
+                    onPress={() => setVariablePay(value => !value)}>
+                    <ThemedText type="smallBold" themeColor="primary">{variablePay ? '✓ ' : '○ '}My pay varies</ThemedText>
+                  </Pressable>
                   <TextInput
                     accessibilityLabel="Monthly pay"
                     value={payText}
                     onChangeText={setPayText}
                     keyboardType="numeric"
-                    placeholder="Monthly pay"
+                    placeholder={variablePay ? 'Conservative pay estimate' : 'Monthly take-home pay'}
                     placeholderTextColor={theme.textSecondary}
                     style={[styles.input, { color: theme.text, borderColor: theme.border }]}
                   />
@@ -535,18 +564,18 @@ export default function SetupScreen() {
                     value={billText}
                     onChangeText={setBillText}
                     keyboardType="numeric"
-                    placeholder="Rent or main bill"
+                    placeholder="Rent or main bill (optional)"
                     placeholderTextColor={theme.textSecondary}
                     style={[styles.input, { color: theme.text, borderColor: theme.border }]}
                   />
-                  <TextInput
+                  {mainBill > 0 && <TextInput
                     accessibilityLabel="Name of the main bill"
                     value={billName}
                     onChangeText={setBillName}
                     placeholder="Rent"
                     placeholderTextColor={theme.textSecondary}
                     style={[styles.input, { color: theme.text, borderColor: theme.border }]}
-                  />
+                  />}
                   <PillButton tone="primary" disabled={!bankReady} onPress={openDraftFromManual}>
                     Use these numbers
                   </PillButton>
@@ -558,21 +587,21 @@ export default function SetupScreen() {
           {step === DRAFT_STEP ? (
             <View style={styles.stack}>
               <ThemedText type="small" themeColor="textSecondary" style={styles.center}>
-                Safe to spend today
+                Daily budget estimate
               </ThemedText>
               <ThemedText type="title" style={[styles.hero, { color: tight ? theme.danger : theme.text }]}>
-                {formatMoney(Math.max(0, safe.perDay))}
+                {formatMoney(Math.max(0, Math.floor(safe.perDay * 100 + 1e-8) / 100), 2)}
               </ThemedText>
               <ThemedText type="small" themeColor="textSecondary" style={styles.center}>
                 {tight
-                  ? 'Bills are covered. Flexible spending for this month is used up, so today is $0.'
-                  : `After bills and what you've already spent. ${safe.daysLeft} ${safe.daysLeft === 1 ? 'day' : 'days'} left.`}
+                  ? 'There’s no flexible money left in this plan. Check your pay and bills below.'
+                  : `Based on the expenses listed below. ${safe.daysLeft} ${safe.daysLeft === 1 ? 'day' : 'days'} left.`}
               </ThemedText>
               <Card>
-                <ThemedText type="smallBold">Pay looks like {formatMoney(incomeMonthly)} a month.</ThemedText>
+                <ThemedText type="smallBold">{incomeMonthly ? 'Monthly pay estimate · ' + formatMoney(incomeMonthly) : 'Income not identified yet'}</ThemedText>
               </Card>
               <Card>
-                <ThemedText type="smallBold">Bills Penny recognized</ThemedText>
+                <ThemedText type="smallBold">Fixed bills in your plan</ThemedText>
                 {bills.length === 0 ? (
                   <ThemedText type="small" themeColor="textSecondary">
                     No repeating bills yet.
@@ -588,7 +617,7 @@ export default function SetupScreen() {
               </Card>
               <Card>
                 <ThemedText type="small">
-                  Everything else: {formatMoney(flexible)} flexible this month, and today&apos;s slice of what&apos;s left.
+                  {formatMoney(flexible)} for flexible spending this month. Lower this amount to leave room for savings and any missing bills.
                 </ThemedText>
               </Card>
               {setAsides.map((item) => {
@@ -702,7 +731,7 @@ export default function SetupScreen() {
                 </ThemedText>
               ) : null}
               <PillButton tone="primary" disabled={saving || draftLines.length === 0 || editingId != null} onPress={() => void approveDraft()}>
-                {saving ? 'Saving…' : 'Looks right'}
+                {saving ? 'Saving…' : 'Use this budget'}
               </PillButton>
               <Pressable
                 onPress={() => {

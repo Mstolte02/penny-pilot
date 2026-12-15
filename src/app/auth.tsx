@@ -31,10 +31,8 @@ import { useConsent } from '@/hooks/use-consent';
 import { useThemePreference, type ThemePreference } from '@/hooks/theme-preference';
 import { authService } from '@/services';
 import { listUpcomingBills } from '@/domain/lifetime-utility';
-import { formatMoney } from '@/domain/mobile-finance';
 import { useFinance } from '@/services/finance-store';
-import { computeSafeToSpend, useSetAsideOff } from '@/services/safe-to-spend';
-import { scheduleCurrentReminders } from '@/services/local-reminders';
+import { requestReminderPermission, scheduleCurrentReminders } from '@/services/local-reminders';
 import { userFacingError } from '@/services/user-facing-error';
 
 const APPEARANCE_OPTIONS: { label: string; value: ThemePreference }[] = [
@@ -53,8 +51,8 @@ type NotificationKey =
 const NOTIFICATION_OPTIONS: { key: NotificationKey; label: string; description: string }[] = [
   {
     key: 'morningBriefing',
-    label: 'Daily number',
-    description: '8am: safe to spend today, in one line.',
+    label: 'Morning check-in',
+    description: 'Open your current budget at 8 am.',
   },
   {
     key: 'billHeadsUp',
@@ -69,7 +67,7 @@ const NOTIFICATION_OPTIONS: { key: NotificationKey; label: string; description: 
   {
     key: 'weeklyReport',
     label: 'Month note',
-    description: 'Once a month, a short note that opens Month.',
+    description: 'Open your monthly report on the first of each month.',
   },
   {
     key: 'goalMilestones',
@@ -95,11 +93,7 @@ export default function AccountScreen() {
     clearLocal,
     transactions,
     planLines,
-    recurringStreams,
-    plannedExpenses,
-    lifeProfile,
   } = useFinance();
-  const setAsideOff = useSetAsideOff();
   const { syncToServer: syncConsentToServer } = useConsent();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [status, setStatus] = useState<string>('Checking session...');
@@ -119,32 +113,18 @@ export default function AccountScreen() {
       .catch(() => {});
   }, []);
 
-  const toggleNotification = (key: NotificationKey) => {
-    setNotificationPrefs((current) => {
-      const next = { ...current, [key]: !current[key] };
-      AsyncStorage.setItem(NOTIFICATION_PREFS_KEY, JSON.stringify(next)).catch(() => {});
-      const numbers = computeSafeToSpend({
-        planLines,
-        transactions,
-        recurringStreams,
-        plannedExpenses,
-        setAsideOff,
-        expectedMonthlyIncome: lifeProfile.monthlyTakeHome,
-      });
-      const safe = numbers.safe;
-      const bills = listUpcomingBills(new Date().getDate(), planLines, transactions).map((bill) => ({
-        name: bill.name,
-        amount: bill.amount,
-        dueDay: bill.dueDay,
-      }));
-      void scheduleCurrentReminders({
-        safeLabel: formatMoney(Math.max(0, safe.perDay)),
-        monthLeftLabel: formatMoney(numbers.left),
-        bills,
-        paceCategory: null,
-        goalNote: null,
-      });
-      return next;
+  const toggleNotification = async (key: NotificationKey) => {
+    if (!notificationPrefs[key] && !(await requestReminderPermission())) {
+      Alert.alert('Notifications are off', 'Allow Penny Pilot notifications in your device settings.');
+      return;
+    }
+    const next = { ...notificationPrefs, [key]: !notificationPrefs[key] };
+    setNotificationPrefs(next);
+    await AsyncStorage.setItem(NOTIFICATION_PREFS_KEY, JSON.stringify(next));
+    await scheduleCurrentReminders({
+      bills: listUpcomingBills(new Date().getDate(), planLines, transactions),
+      paceCategory: null,
+      goalNote: null,
     });
   };
 
@@ -338,9 +318,9 @@ export default function AccountScreen() {
           <Card>
             <ThemedText type="smallBold">Notifications</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
-              Penny sticks to the facts and never shames you. Pick what Penny can send:
+              Choose which updates you want on your phone.
             </ThemedText>
-            {NOTIFICATION_OPTIONS.map((option) => (
+            {Platform.OS === 'web' ? <ThemedText type="small">Reminders are available in the mobile app.</ThemedText> : NOTIFICATION_OPTIONS.map((option) => (
               <View key={option.key} style={styles.notifRow}>
                 <View style={styles.notifCopy}>
                   <ThemedText type="smallBold">{option.label}</ThemedText>
@@ -356,7 +336,7 @@ export default function AccountScreen() {
               </View>
             ))}
             <ThemedText type="small" themeColor="textSecondary">
-              These switches turn the reminders on and off. Example: “{notificationTemplates.morningBriefing('$34')}”
+              “{notificationTemplates.morningBriefing()}”
             </ThemedText>
           </Card>
 

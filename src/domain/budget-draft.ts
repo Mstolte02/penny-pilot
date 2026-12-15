@@ -41,7 +41,7 @@ export function manualDraft(pay: number, mainBill: number, billName = 'Rent'): {
   const bill = Math.max(0, Math.round(mainBill));
   const flexible = Math.max(0, incomeMonthly - bill);
   const name = billName.trim() || 'Rent';
-  const lines: DraftLine[] = [
+  const lines: DraftLine[] = bill === 0 ? [] : [
     { id: draftLineId('Housing', name), section: 'Housing', name, type: 'fixed', amount: bill },
   ];
   if (flexible > 0) {

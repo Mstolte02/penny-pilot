@@ -22,7 +22,7 @@ export type PlannedReminder = {
   id: string;
   title: string;
   body: string;
-  path: '/' | '/budget' | '/transactions';
+  path: '/' | '/budget' | '/transactions' | '/logbook';
   schedule:
     | { type: 'daily'; hour: number; minute: number }
     | { type: 'monthly'; day: number; hour: number; minute: number }
@@ -60,13 +60,11 @@ function stamp(date: Date) {
 
 /**
  * Local reminders Penny can actually schedule.
- * The daily number and the day-before bill note are the two that default on.
- * Pace stays off until that switch is on. The month note opens Month.
+ * The daily check-in and the day-before bill note are the two that default on.
+ * Pace stays off until that switch is on. The month note opens Reports.
  */
 export function planReminders(input: {
   prefs: ReminderPrefs;
-  safeLabel: string;
-  monthLeftLabel: string;
   bills: BillReminderInput[];
   paceCategory: string | null;
   goalNote: string | null;
@@ -77,7 +75,7 @@ export function planReminders(input: {
     plans.push({
       id: 'daily-safe',
       title: 'Penny',
-      body: notificationTemplates.morningBriefing(input.safeLabel),
+      body: notificationTemplates.morningBriefing(),
       path: '/',
       schedule: { type: 'daily', hour: 8, minute: 0 },
     });
@@ -86,8 +84,8 @@ export function planReminders(input: {
     plans.push({
       id: 'month-note',
       title: 'Penny',
-      body: notificationTemplates.weeklyReport(input.monthLeftLabel),
-      path: '/budget',
+      body: notificationTemplates.weeklyReport(),
+      path: '/logbook',
       schedule: { type: 'monthly', day: 1, hour: 9, minute: 0 },
     });
   }

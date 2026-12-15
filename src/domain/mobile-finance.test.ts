@@ -42,6 +42,24 @@ const plan: BudgetPlan = {
 };
 
 describe('safe to spend', () => {
+  test('a partial manual plan does not regain the first half of the budget overnight', () => {
+    const rows = [expense('2026-06-16', 5, 'Food', 'Groceries')];
+    const options = { manualStart: '2026-06-16' };
+    const first = safeToSpendToday(plan, rows, new Date(2026, 5, 16), options);
+    const second = safeToSpendToday(plan, rows, new Date(2026, 5, 17), options);
+    expect(first.remaining).toBe(45);
+    expect(second.remaining).toBe(45);
+    expect(second.perDay).toBeCloseTo(45 / 14);
+    expect(safeToSpendToday(plan, rows, new Date(2026, 6, 1), options).remaining).toBe(100);
+  });
+
+  test('a manual purchase outside plan categories still lowers the daily budget', () => {
+    const manual = { ...expense('2026-06-04', 24, 'Other', 'Coffee'), subcategory: null };
+    const safe = safeToSpendToday(plan, [manual], new Date(2026, 5, 15));
+    expect(safe.remaining).toBe(76);
+    expect(safe.perDay).toBeCloseTo(76 / 16);
+  });
+
   test('uses the plan amount and ignores fixed bills', () => {
     const transactions = [
       expense('2026-01-02', 100, 'Food', 'Groceries'),

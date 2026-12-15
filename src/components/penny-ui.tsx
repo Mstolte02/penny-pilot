@@ -104,7 +104,7 @@ export function MenuButton() {
   const openTool = (id: HangarToolId) => {
     const on = tiles.some((tile) => tile.id === id && tile.state === 'active');
     if (on && (id === 'goals' || id === 'styles')) router.push({ pathname: '/budget', params: { tool: id } });
-    else if (on && id === 'net-worth') router.push('/logbook');
+    else if (on && id === 'net-worth') router.push({ pathname: '/logbook', params: { tab: 'networth' } });
     else if (on && id === 'extra-dollar') router.push({ pathname: '/afford', params: { mode: 'extra' } });
     else router.push({ pathname: '/hangar', params: { tool: id } });
   };
@@ -136,7 +136,8 @@ export function MenuButton() {
       tiles={tiles}
       onOpenTool={openTool}
       links={[
-        { id: 'learn', label: 'Flight school: learn Penny', icon: 'school-outline', onPress: () => router.push('/hangar') },
+        { id: 'report', label: 'Monthly report', icon: 'bar-chart-outline', onPress: () => router.push({ pathname: '/logbook', params: { tab: 'report' } }) },
+          { id: 'learn', label: 'Explore all tools', icon: 'school-outline', onPress: () => router.push('/hangar') },
         { id: 'settings', label: 'Settings and account', icon: 'settings-outline', onPress: () => router.push('/auth') },
         { id: 'setup', label: 'Run setup again', icon: 'refresh-outline', onPress: () => router.push('/setup') },
       ]}

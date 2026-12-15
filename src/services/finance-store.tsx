@@ -1,3 +1,4 @@
+import { clearReminders } from '@/services/local-reminders';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   createContext,
@@ -121,6 +122,7 @@ export type GoalPlan = {
 };
 
 export type PlannedExpensePlan = {
+  startMonth?: string;
   id: string;
   name: string;
   date: string;
@@ -327,6 +329,8 @@ const PER_USER_KEYS = [
   CLOUD_BASE_KEY,
   PLAN_DIRTY_KEY,
   BANK_LAST_SYNC_KEY,
+  'penny:setAsideOff',
+  'penny:billReminders',
   AUTO_PLAN_KEY,
   PLAN_WAITING_FOR_HISTORY_KEY,
   HISTORY_PENDING_KEY,
@@ -724,7 +728,9 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       }
       setBankSync({
         status: syncNote ? 'error' : 'done',
-        lastSyncedAt: syncNote ? null : syncedAt,
+        lastSyncedAt: !syncNote && options.sync
+          ? syncedAt
+          : await AsyncStorage.getItem(BANK_LAST_SYNC_KEY).catch(() => null),
         message: syncNote,
       });
     } catch (error) {
@@ -934,6 +940,9 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     async (userId: string) => {
       const owner = await AsyncStorage.getItem(DATA_OWNER_KEY).catch(() => null);
       if (owner && owner !== userId) {
+        await clearReminders();
+        setBankAccounts([]);
+        setRecurringStreams([]);
         // Someone else's data is still on this phone. Never show it, never save it here.
         applyCollections(seedCollections());
         await AsyncStorage.multiRemove(PER_USER_KEYS).catch(() => undefined);
@@ -1070,6 +1079,10 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     reconcileFor.current = null;
     userEdited.current = false;
     baselineBody.current = null;
+    await clearReminders();
+    setBankAccounts([]);
+    setRecurringStreams([]);
+    setBankSync({ status: 'idle', lastSyncedAt: null, message: null });
     await clearFinanceData();
     await AsyncStorage.multiRemove(PER_USER_KEYS).catch(() => undefined);
     lastPushed.current = null;

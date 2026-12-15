@@ -17,7 +17,7 @@ type IconName = keyof typeof Ionicons.glyphMap;
 type Step = { id: string; label: string; href: Href; done: boolean };
 
 const FEATURES: { icon: IconName; title: string; blurb: string; href: Href }[] = [
-  { icon: 'speedometer-outline', title: 'Safe to spend', blurb: 'One daily number, bills counted', href: '/' },
+  { icon: 'speedometer-outline', title: 'Daily budget', blurb: 'Your plan and payday check', href: '/' },
   { icon: 'calendar-outline', title: 'Bills', blurb: 'Due dates and reminders', href: '/transactions' },
   { icon: 'help-circle-outline', title: 'Can I afford it', blurb: 'Check before you buy', href: '/afford' },
   { icon: 'flag-outline', title: 'Goals', blurb: 'Save toward a date', href: { pathname: '/budget', params: { tool: 'goals' } } },
@@ -25,8 +25,8 @@ const FEATURES: { icon: IconName; title: string; blurb: string; href: Href }[] =
 
 const ANSWERS: [string, string][] = [
   [
-    'How is safe to spend worked out?',
-    'Your flexible budget for the month, less what you spent from it and what you set aside for yearly costs, split across the days left. Fixed bills are already out of it.',
+    'How does Penny estimate my daily budget?',
+    'Penny divides your remaining flexible budget after set-asides by the days left. With a payday and recent checking balances, Penny also estimates what remains after bills through payday and uses the lower daily amount. Tap See the math on Today.',
   ],
   [
     'Why does Penny ask me to sort charges?',

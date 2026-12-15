@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo, useState } from 'react';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -82,7 +83,8 @@ type DrillCategory = { name: string; value: number; share: number; color: string
 export default function LogbookScreen() {
   const theme = useTheme();
   const { transactions, planLines, goals, bankAccounts, lifeProfile } = useFinance();
-  const [active, setActive] = useState('report');
+  const { tab } = useLocalSearchParams<{ tab?: string }>();
+  const [active, setActive] = useState(tab === 'networth' ? 'networth' : 'report');
   const [weekly, setWeekly] = useState(100);
   const [todaysDollars, setTodaysDollars] = useState(false);
   const [openCategory, setOpenCategory] = useState<string | null>(null);
@@ -112,6 +114,12 @@ export default function LogbookScreen() {
 
   // No data yet: show this month, not "Invalid Date".
   const [month, setMonth] = useState(() => base.months[base.months.length - 1] ?? todayLocal().slice(0, 7));
+
+  const latest = base.months[base.months.length - 1] ?? todayLocal().slice(0, 7);
+  useFocusEffect(useCallback(() => {
+    setActive(tab === 'networth' ? 'networth' : 'report');
+    setMonth(latest);
+  }, [latest, tab]));
 
   const report = useMemo(() => {
     const monthExpenses = transactions.filter(
@@ -306,6 +314,13 @@ export default function LogbookScreen() {
       : lifeProfile.age >= DEFAULT_RETIREMENT_AGE
         ? `${compoundYears} ${yearWord}, already at the retirement age of ${DEFAULT_RETIREMENT_AGE}`
         : `${compoundYears} ${yearWord} to age ${DEFAULT_RETIREMENT_AGE}`;
+  const [year, monthIndex] = month.split('-').map(Number);
+  const previous = todayLocal(new Date(year, monthIndex - 2, 1)).slice(0, 7);
+  const samePeriod = month === todayLocal().slice(0, 7);
+  const cutoff = samePeriod ? new Date().getDate() : 31;
+  const prior = transactions.filter(row => row.date.startsWith(previous) && Number(row.date.slice(8, 10)) <= cutoff);
+  const difference = report.spendM - prior.reduce((sum, row) => sum + (row.type === 'expense' ? row.moneyOut : 0), 0);
+  const largest = report.categories[0];
   const netUp = report.netM >= 0;
 
   // Full amounts, never abbreviated: size the row off its longest value so all
@@ -321,7 +336,7 @@ export default function LogbookScreen() {
   return (
     <Screen
       eyebrow="Logbook"
-      title="Logbook"
+      title="Reports"
       subtitle="Monthly reports, obligations, and net worth"
       mascot={<PennyBadge expression={netUp ? 'onTrack' : 'thinking'} />}
       segments={SEGMENTS}
@@ -368,6 +383,19 @@ export default function LogbookScreen() {
             />
           </View>
 
+          <Card>
+            <ThemedText type="smallBold">
+              {!largest ? 'No spending recorded for this month'
+                : !prior.some(row => row.type === 'expense') ? 'Largest spending category'
+                : Math.abs(difference) < 0.005 ? 'Spending matches last month'
+                : formatMoney(Math.abs(difference), 2) + (difference > 0 ? ' more' : ' less') + ' than ' + shortMonth(previous) + (samePeriod ? ' through day ' + cutoff : '')}
+            </ThemedText>
+            {largest ? <Pressable accessibilityRole="button" onPress={() => { setOpenSub(null); setOpenCategory(largest.name); }}>
+              <ThemedText type="small" themeColor="primary">
+                Review {largest.name} · {formatMoney(largest.value, 2)} ({Math.round(largest.share * 100)}% of recorded spending) →
+              </ThemedText>
+            </Pressable> : <ThemedText type="small" themeColor="textSecondary">Log a purchase or import charges to see your breakdown.</ThemedText>}
+          </Card>
           <FadeInUp delay={60}>
             <Card>
               <ThemedText type="smallBold">Spending trend · last 12 months</ThemedText>
@@ -546,9 +574,8 @@ export default function LogbookScreen() {
           </Modal>
 
           <SpeechBubble expression={netUp ? 'happy' : 'thinking'}>
-            {netUp
-              ? `${shortMonth(month)} ended ${formatMoney(report.netM)} in the black. Nice flying.`
-              : `${shortMonth(month)} drew down ${formatMoney(Math.abs(report.netM))}. Some months do, and that's okay.`}
+            {report.incomeM === 0 ? 'No income recorded this month. Net only includes recorded activity.'
+              : shortMonth(month) + (samePeriod ? ' so far' : '') + ' · ' + formatMoney(report.netM) + ' after recorded spending.'}
           </SpeechBubble>
         </ScrollView>
       ) : (

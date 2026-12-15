@@ -4,11 +4,19 @@ Penny Pilot is a personal finance app built with Expo. It has light and dark mod
 
 The tab bar has 3 tabs:
 
-- **Today**: what you can spend today and how the month is going.
-- **Month**: the month's plan, by category.
-- **Bills**: bills, subscriptions, and transactions to review.
+- **Today** shows a daily budget estimate, upcoming bills, and shortcuts to log a purchase or check its impact.
+- **Month** shows the plan by category, distinguishes received and expected pay, and links to the monthly report.
+- **Bills** shows upcoming expenses, subscriptions, set-asides and charges to review.
 
-The menu button opens the **flight bag**. The flight bag opens the **Hangar** tools (retirement, debt payoff, goals, budget styles, net worth, extra dollar, shared budget), "Can I afford it?", and Settings. Settings is also behind the gear icon. A setup wizard runs before the first use.
+Money tools in the Today menu include goals, debt payoff, net worth and settings. First-time users can preview an example before signing in, then link a bank, import a file or start with a monthly pay estimate. The main bill is optional.
+
+## How the daily estimate works
+
+Tap **See the math** on Today to see recorded spending, set-asides and the last bank sync. Fixed bills sit outside the flexible budget. A manual plan started mid-month uses the share of the month from setup onward, unless earlier transactions arrive.
+
+Set a next payday within 62 days to compare the daily budget with checking funds after monthly set-asides and unpaid fixed bills through payday. The check reserves bills due on payday and treats undated bills as due in each covered month. It uses available balances from visible USD checking accounts after a successful sync within the past 24 hours. The lower daily estimate wins. This is a planning estimate and bank activity can lag. The date expires on payday. Without eligible balances you can try a temporary balance in the breakdown.
+
+Morning and monthly reminders open the relevant screen without repeating a saved dollar figure. Bill alerts are selected individually on mobile.
 
 The app has mock services for local work and an Nhost backend (Postgres, Hasura GraphQL, Nhost Auth, and Nhost Functions).
 

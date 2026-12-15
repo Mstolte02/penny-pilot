@@ -1,5 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AppState } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { checkingAvailable, dailyLimit, paydayPlan } from '@/domain/daily-plan';
 
 import { billsForMonth } from '@/domain/lifetime-utility';
 import {
@@ -19,21 +22,21 @@ import {
   type SetAsideItem,
 } from '@/domain/set-aside';
 import type { RecurringStream } from '@/domain/suggested-budget';
-import { planFromLines, type PlanLine } from '@/services/finance-store';
+import { useFinance, planFromLines, type PlanLine } from '@/services/finance-store';
 
 /**
- * One place for the daily number. Today, "Can I afford", and the reminder all read
- * it from here, so they always agree.
+ * Shared monthly plan for Today and the purchase check.
  */
 export type SafeToSpendInput = {
   planLines: PlanLine[];
   transactions: MobileTransaction[];
   recurringStreams: RecurringStream[];
-  plannedExpenses: { id: string; name: string; date: string; amount: number }[];
+  plannedExpenses: { id: string; name: string; date: string; amount: number; startMonth?: string }[];
   /** Set-aside ids the person turned off. */
   setAsideOff: readonly string[];
   /** Take-home pay the person gave. Used until this month's pay has landed. */
   expectedMonthlyIncome?: number | null;
+  manualStart?: string;
   now?: Date;
 };
 
@@ -41,6 +44,7 @@ export type SafeToSpendView = {
   safe: SafeToSpend;
   setAsides: SetAsideItem[];
   setAsideMonthly: number;
+  landed: number;
   /** Pay for the month: what has landed, or what is expected if that is more. */
   income: number;
   /** All money out this month so far. */
@@ -62,6 +66,7 @@ export function computeSafeToSpend(input: SafeToSpendInput): SafeToSpendView {
   const setAsideMonthly = monthlySetAsideTotal(setAsides, off);
   const safe = safeToSpendToday(planFromLines(input.planLines), input.transactions, now, {
     monthlySetAside: setAsideMonthly,
+    manualStart: input.manualStart,
     setAsideMerchants: setAsideMerchants(setAsides, off),
   });
 
@@ -83,6 +88,7 @@ export function computeSafeToSpend(input: SafeToSpendInput): SafeToSpendView {
     setAsides,
     setAsideMonthly,
     income,
+    landed,
     spent,
     billsToGo,
     left: income - spent - billsToGo,
@@ -100,10 +106,10 @@ export async function readSetAsideOff(): Promise<string[]> {
   }
 }
 
-/** The set-aside ids the person turned off, read once when the screen opens. */
+
 export function useSetAsideOff() {
   const [off, setOff] = useState<string[]>([]);
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     let live = true;
     void readSetAsideOff().then((ids) => {
       if (live) setOff(ids);
@@ -111,6 +117,43 @@ export function useSetAsideOff() {
     return () => {
       live = false;
     };
-  }, []);
+  }, []));
   return off;
+}
+
+export function usePlanClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const refresh = () => setNow(new Date());
+    const timer = setInterval(refresh, 60000);
+    const listener = AppState.addEventListener('change', state => {
+      if (state === 'active') refresh();
+    });
+    return () => { clearInterval(timer); listener.remove(); };
+  }, []);
+  return now;
+}
+
+export function useDailyPlan() {
+  const { planLines, transactions, recurringStreams, plannedExpenses, lifeProfile, bankAccounts, bankSync } = useFinance();
+  const setAsideOff = useSetAsideOff();
+  const now = usePlanClock();
+  return useMemo(() => {
+    const numbers = computeSafeToSpend({ planLines, transactions, recurringStreams, plannedExpenses,
+      setAsideOff, manualStart: lifeProfile.manualStart, expectedMonthlyIncome: lifeProfile.monthlyTakeHome, now });
+    const last = bankSync.lastSyncedAt;
+    const cash = checkingAvailable(bankAccounts, bankSync.status === 'done' ? last : null, now);
+    const check = paydayPlan(now, lifeProfile.nextPayday, cash, planLines, transactions, numbers.setAsideMonthly);
+    const { safe } = numbers;
+    const daily = dailyLimit(safe.remaining, safe.daysLeft, check);
+    const time = last ? new Date(last).toLocaleString('en-US', {
+      month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+    }) : null;
+    const syncLabel = bankSync.status === 'error' ? 'Sync failed · check your bank'
+      : bankSync.status === 'syncing' ? 'Updating accounts…'
+      : bankAccounts.length && time ? 'Last sync ' + time
+      : bankAccounts.length || transactions.some(t => t.source === 'bank') ? 'Bank update unconfirmed'
+      : 'Based on your entries';
+    return { ...numbers, check, daily, cash, syncLabel, now };
+  }, [now, lifeProfile, planLines, transactions, recurringStreams, plannedExpenses, setAsideOff, bankAccounts, bankSync]);
 }

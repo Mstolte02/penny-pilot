@@ -4,7 +4,9 @@ import { StyleSheet, Modal, KeyboardAvoidingView, Platform, Pressable, ScrollVie
 import { PennyBadge, PillButton, SpeechBubble, ToggleChip } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
-import { formatMoney } from '@/domain/mobile-finance';
+import { formatMoney, todayLocal } from '@/domain/mobile-finance';
+import { validDay } from '@/domain/daily-plan';
+import { plannedSetAsides } from '@/domain/set-aside';
 import { useTheme } from '@/hooks/use-theme';
 import type { ForecastMethod, GoalMode, PlanLine } from '@/services/finance-store';
 
@@ -201,6 +203,12 @@ export function PlannedExpenseModal({
   onSave: () => void;
 }) {
   const theme = useTheme();
+  const date = draft?.date ?? '';
+  const money = draft?.amount.trim().replace(/^\$/, '').replace(/,/g, '') ?? '';
+  const amount = /^\d+(\.\d{0,2})?$/.test(money) ? Number(money) : 0;
+  const dateValid = validDay(date) && date >= todayLocal();
+  const estimate = dateValid && Number.isFinite(amount) && amount > 0
+    ? plannedSetAsides([{ id: 'preview', name: '', date, amount }])[0] : null;
   const update = (patch: Partial<PlannedExpenseDraft>) => {
     if (!draft) return;
     onChange({ ...draft, ...patch });
@@ -235,8 +243,13 @@ export function PlannedExpenseModal({
                 onChangeText={(value) => update({ amount: value })}
                 keyboardType="numeric"
               />
+              <ThemedText type="small" themeColor="textSecondary">
+                {!dateValid ? 'Choose today or a future date using YYYY-MM-DD.'
+                  : !estimate ? 'Enter a positive amount.'
+                  : 'This month’s set-aside is ' + formatMoney(estimate.monthlyAmount, 2) + '. This adjusts your budget. No money moves.'}
+              </ThemedText>
               <View style={styles.addActions}>
-                <PillButton tone="primary" onPress={onSave}>Save expense</PillButton>
+                <PillButton tone="primary" disabled={!estimate || !draft?.name.trim()} onPress={onSave}>Save expense</PillButton>
                 <PillButton onPress={onClose}>Cancel</PillButton>
               </View>
             </ScrollView>

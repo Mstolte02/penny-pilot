@@ -15,7 +15,7 @@ export const WIZARD_FLOW_VERSION = 3;
 
 export const WIZARD_STEPS = [
   { id: 'sign-in', label: 'Sign in' },
-  { id: 'bank', label: 'Connect your bank' },
+  { id: 'bank', label: 'Build your plan' },
   { id: 'draft', label: "Here's your budget" },
 ] as const;
 
@@ -72,9 +72,9 @@ export function canLeaveBankStep(input: { transactionCount: number; manualReady:
   return input.transactionCount > 0 || input.manualReady;
 }
 
-/** True when pay and the main bill are both real amounts. */
+/** Zero is valid for someone without a fixed bill. */
 export function manualBankReady(pay: number, mainBill: number) {
-  return Number.isFinite(pay) && pay > 0 && Number.isFinite(mainBill) && mainBill > 0;
+  return Number.isFinite(pay) && pay > 0 && Number.isFinite(mainBill) && mainBill >= 0;
 }
 
 /**

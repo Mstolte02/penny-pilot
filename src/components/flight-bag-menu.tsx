@@ -96,10 +96,10 @@ export function FlightBagMenu({ visible, onClose, tiles, onOpenTool, links = [] 
           <PennyBadge size={40} />
           <View style={styles.headerText}>
             <ThemedText type="section" style={{ color: theme.navy }}>
-              Flight bag
+              Money tools
             </ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
-              Your tools. Add one when you need it.
+              Pick a tool or change your settings.
             </ThemedText>
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Close menu" hitSlop={10} onPress={onClose}>

@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { PlannedExpenseModal } from '@/components/plan-editors';
 import type { PlannedExpenseDraft } from '@/components/plan-editors';
@@ -10,13 +10,14 @@ import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
 import { notificationTemplates, SETUP_COMPLETE_KEY } from '@/constants/penny-voice';
 import { NOTIFICATION_ASKED_KEY } from '@/domain/reminders';
-import { billsForMonth, formatBillDue, listUpcomingBills, nextUpcomingBill } from '@/domain/lifetime-utility';
-import { SET_ASIDE_OFF_KEY } from '@/domain/set-aside';
+import { listUpcomingBills } from '@/domain/lifetime-utility';
+import { daysFrom, upcomingCosts } from '@/domain/daily-plan';
+import { DailyBreakdown } from '@/components/daily-breakdown';
 import { daysInMonthOf, formatMoney } from '@/domain/mobile-finance';
 import { pennyInsights } from '@/domain/penny-insights';
 import { useTheme } from '@/hooks/use-theme';
 import { useFinance } from '@/services/finance-store';
-import { computeSafeToSpend } from '@/services/safe-to-spend';
+import { useDailyPlan } from '@/services/safe-to-spend';
 import { requestReminderPermission, scheduleCurrentReminders } from '@/services/local-reminders';
 
 /** Panels stay dark navy in light and dark mode, so their light text always reads. */
@@ -52,19 +53,17 @@ export default function TodayScreen() {
   const {
     transactions,
     planLines,
-    plannedExpenses,
     setPlannedExpenses,
     resolvedReviewIds,
     lifeProfile,
-    recurringStreams,
     goals,
   } = useFinance();
   const [reminders, setReminders] = useState<Record<string, boolean>>({});
-  const [setAsideOff, setSetAsideOff] = useState<string[]>([]);
+  const [details, setDetails] = useState(false);
   const [expenseDraft, setExpenseDraft] = useState<PlannedExpenseDraft | null>(null);
   const [askReminders, setAskReminders] = useState(false);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     let mounted = true;
     AsyncStorage.getItem(SETUP_COMPLETE_KEY)
       .then(async (value) => {
@@ -74,64 +73,31 @@ export default function TodayScreen() {
           return;
         }
         const asked = await AsyncStorage.getItem(NOTIFICATION_ASKED_KEY).catch(() => null);
-        if (mounted && !asked) setAskReminders(true);
+        if (mounted && !asked && Platform.OS !== 'web') setAskReminders(true);
       })
       .catch(() => {});
     return () => {
       mounted = false;
     };
-  }, [router]);
+  }, [router]));
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     AsyncStorage.getItem(BILL_REMINDERS_KEY)
       .then((value) => {
         if (!value) return;
         setReminders(JSON.parse(value) as Record<string, boolean>);
       })
       .catch(() => {});
-    AsyncStorage.getItem(SET_ASIDE_OFF_KEY)
-      .then((value) => {
-        if (!value) return;
-        const parsed = JSON.parse(value) as unknown;
-        if (Array.isArray(parsed)) setSetAsideOff(parsed.filter((id) => typeof id === 'string'));
-      })
-      .catch(() => {});
-  }, []);
+  }, []));
 
-  const view = useMemo(() => {
-    const now = new Date();
-    const numbers = computeSafeToSpend({
-      planLines,
-      transactions,
-      recurringStreams,
-      plannedExpenses,
-      setAsideOff,
-      expectedMonthlyIncome: lifeProfile.monthlyTakeHome,
-      now,
-    });
-    const { safe, setAsides, setAsideMonthly } = numbers;
-    const monthName = now.toLocaleDateString('en-US', { month: 'long' });
-    const dayOfMonth = Math.min(daysInMonthOf(safe.month) || 30, Math.max(1, now.getDate()));
-    const bills = listUpcomingBills(dayOfMonth, planLines, transactions);
-    const nextBill = nextUpcomingBill(bills);
-    const nextBillMonth = new Date(now.getFullYear(), now.getMonth() + (nextBill?.monthOffset ?? 0), 1).toLocaleDateString(
-      'en-US',
-      { month: 'short' }
-    );
-    return {
-      safe,
-      monthName,
-      nextBill,
-      nextBillDue: nextBill ? formatBillDue(nextBill, nextBillMonth) : '',
-      income: numbers.income,
-      spent: numbers.spent,
-      left: numbers.left,
-      unsure: unsureCount(transactions, resolvedReviewIds),
-      note: gentleNote(transactions, now),
-      setAsides,
-      setAsideMonthly,
-    };
-  }, [lifeProfile.monthlyTakeHome, planLines, plannedExpenses, recurringStreams, resolvedReviewIds, setAsideOff, transactions]);
+  const numbers = useDailyPlan();
+  const { now, check, daily: today } = numbers;
+  const view = {
+    ...numbers,
+    monthName: now.toLocaleDateString('en-US', { month: 'long' }),
+    unsure: unsureCount(transactions, resolvedReviewIds),
+    note: gentleNote(transactions, now),
+  };
 
   const goalNote = useMemo(() => {
     const goal = goals.find((item) => item.target > 0 && item.current / item.target >= 0.5);
@@ -139,33 +105,22 @@ export default function TodayScreen() {
     return notificationTemplates.goalMilestone(goal.name, Math.round((goal.current / goal.target) * 100));
   }, [goals]);
 
-  useEffect(() => {
-    const now = new Date();
-    const bills = listUpcomingBills(now.getDate(), planLines, transactions).map((bill) => ({
-      name: bill.name,
-      amount: bill.amount,
-      dueDay: bill.dueDay,
-    }));
-    void scheduleCurrentReminders({
-      safeLabel: formatMoney(Math.max(0, view.safe.perDay)),
-      monthLeftLabel: formatMoney(view.left),
-      bills,
-      paceCategory: view.note?.split(' is ahead')[0] ?? null,
-      goalNote,
-    });
-  }, [goalNote, planLines, transactions, view.left, view.note, view.safe.perDay]);
+  const schedule = useCallback(() => scheduleCurrentReminders({
+    bills: listUpcomingBills(new Date().getDate(), planLines, transactions),
+    paceCategory: view.note?.split(' is ahead')[0] ?? null,
+    goalNote,
+  }), [goalNote, planLines, transactions, view.note]);
 
-  const today = Math.max(0, view.safe.perDay);
+  useEffect(() => { void schedule(); }, [schedule]);
+
   const overBy = view.safe.remaining < 0 ? Math.abs(view.safe.remaining) : 0;
   const fuel = view.safe.flexBudget > 0 ? Math.min(1, Math.max(0, view.safe.remaining / view.safe.flexBudget)) : 0;
-  const now = new Date();
   const todayDate = now.getDate();
   const monthShare = todayDate / (daysInMonthOf(view.safe.month) || 30);
-  const weekBills = billsForMonth(planLines, transactions, now).filter(
-    (bill) => !bill.paid && bill.dueDay != null && bill.dueDay >= todayDate && bill.dueDay - todayDate <= 7
-  );
-  const weekday = (day: number | null) =>
-    new Date(now.getFullYear(), now.getMonth(), day ?? 1).toLocaleDateString('en-US', { weekday: 'short' });
+  const weekBills = upcomingCosts(planLines, transactions, now, daysFrom(now, 6))
+    .filter(bill => bill.date && !bill.overdue);
+  const weekday = (date: string) =>
+    new Date(date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' });
   // The budget section furthest through its money this month.
   const hot = (() => {
     const capacity = new Map<string, number>();
@@ -184,12 +139,15 @@ export default function TodayScreen() {
     return best;
   })();
 
-  const toggleReminder = (name: string) => {
-    setReminders((current) => {
-      const next = { ...current, [name]: !current[name] };
-      AsyncStorage.setItem(BILL_REMINDERS_KEY, JSON.stringify(next)).catch(() => {});
-      return next;
-    });
+  const toggleReminder = async (name: string) => {
+    if (!reminders[name] && !(await requestReminderPermission())) {
+      Alert.alert('Notifications are off', 'Allow Penny Pilot notifications in your device settings.');
+      return;
+    }
+    const next = { ...reminders, [name]: !reminders[name] };
+    await AsyncStorage.setItem(BILL_REMINDERS_KEY, JSON.stringify(next));
+    setReminders(next);
+    await schedule();
   };
 
   const saveExpense = () => {
@@ -197,7 +155,7 @@ export default function TodayScreen() {
     const amount = Number(expenseDraft.amount.replace(/[^0-9.]/g, '')) || 0;
     if (!expenseDraft.name.trim() || amount <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(expenseDraft.date)) return;
     const id = expenseDraft.id ?? `planned-${Date.now()}`;
-    const next = { id, name: expenseDraft.name.trim(), date: expenseDraft.date, amount };
+    const next = { id, name: expenseDraft.name.trim(), date: expenseDraft.date, amount, startMonth: view.safe.month };
     setPlannedExpenses((current) =>
       current.some((expense) => expense.id === id)
         ? current.map((expense) => (expense.id === id ? next : expense))
@@ -213,7 +171,7 @@ export default function TodayScreen() {
           <Card>
             <ThemedText type="smallBold">Reminders</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
-              Penny can tell you the daily number and the day before a bill.
+              Get a morning check-in and a heads-up for bills you select.
             </ThemedText>
             <Pressable
               onPress={() => {
@@ -221,15 +179,7 @@ export default function TodayScreen() {
                 AsyncStorage.setItem(NOTIFICATION_ASKED_KEY, new Date().toISOString()).catch(() => {});
                 void requestReminderPermission().then((granted) => {
                   if (!granted) return;
-                  void scheduleCurrentReminders({
-                    safeLabel: formatMoney(today),
-                    monthLeftLabel: formatMoney(view.left),
-                    bills: view.nextBill
-                      ? [{ name: view.nextBill.name, amount: view.nextBill.amount, dueDay: view.nextBill.dueDay }]
-                      : [],
-                    paceCategory: view.note?.split(' is ahead')[0] ?? null,
-                    goalNote,
-                  });
+                  void schedule();
                 });
               }}>
               <ThemedText type="smallBold" style={styles.link}>
@@ -249,10 +199,10 @@ export default function TodayScreen() {
         ) : null}
         <View style={[styles.hero, { backgroundColor: COCKPIT_NAVY }]}>
           <ThemedText type="small" style={{ color: theme.stitch }}>
-            Safe to spend today
+            {check?.left != null ? 'Today’s limit through payday' : 'Today’s budget estimate'}
           </ThemedText>
-          <ThemedText type="hero" style={[styles.amount, { color: overBy > 0 ? '#F2A38F' : '#F3EBDD' }]}>
-            {formatMoney(today)}
+          <ThemedText type="hero" numberOfLines={1} adjustsFontSizeToFit style={[styles.amount, { color: overBy > 0 ? '#F2A38F' : '#F3EBDD' }]}>
+            {formatMoney(today, 2)}
           </ThemedText>
           <View style={styles.gaugeTrack}>
             <View
@@ -265,8 +215,16 @@ export default function TodayScreen() {
           <ThemedText type="small" style={styles.heroNote}>
             {overBy > 0
               ? `Over by ${formatMoney(overBy)} this month`
-              : `${formatMoney(Math.max(0, view.safe.remaining))} left for ${view.safe.daysLeft} ${view.safe.daysLeft === 1 ? 'day' : 'days'} · ${view.safe.prorated ? 'counted from today' : 'bills already counted'}`}
+              : check?.left != null && check.left < 0
+                ? `${formatMoney(-check.left, 2)} short after bills and reserves`
+                : `${formatMoney(view.safe.remaining, 2)} in the plan over ${view.safe.daysLeft} days`}
           </ThemedText>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: details }}
+            onPress={() => setDetails(value => !value)} style={{ paddingVertical: 6 }}>
+            <ThemedText type="smallBold" style={[styles.heroNote, { color: theme.brass }]}>
+              {details ? 'Hide breakdown  ▴' : 'See the math  ▾'} · {numbers.syncLabel}
+            </ThemedText>
+          </Pressable>
           <View style={styles.heroActions}>
             <Pressable
               accessibilityRole="button"
@@ -287,19 +245,27 @@ export default function TodayScreen() {
           </View>
         </View>
 
+        {details ? <DailyBreakdown plan={numbers} /> : (
+          <Pressable accessibilityRole="button" onPress={() => setDetails(true)} style={{ paddingVertical: 5 }}>
+            <ThemedText type="smallBold" themeColor="primary" style={styles.center}>
+              {check ? check.left == null ? 'Payday set · checking balance unavailable' : 'View bills through payday'
+                : lifeProfile.nextPayday ? 'Update your next payday' : 'Check your budget against payday'}
+            </ThemedText>
+          </Pressable>
+        )}
         <View style={styles.instruments}>
           <Pressable
             accessibilityRole="button"
             onPress={() => router.push('/budget')}
             style={({ pressed }) => [styles.instrument, { backgroundColor: theme.backgroundElement, borderColor: theme.border }, pressed && styles.pressed]}>
             <ThemedText type="small" themeColor="textSecondary">
-              Month left
+              After bills
             </ThemedText>
             <ThemedText type="smallBold" style={styles.instrumentValue}>
               {formatMoney(view.left)}
             </ThemedText>
             <ThemedText type="small" style={{ color: view.left >= 0 ? theme.success : theme.danger }}>
-              {view.left >= 0 ? 'on pace' : 'over'}
+              {view.income > view.landed ? 'incl. expected pay' : 'recorded pay'}
             </ThemedText>
           </Pressable>
           <Pressable
@@ -337,7 +303,7 @@ export default function TodayScreen() {
         {weekBills.length > 0 ? (
           <View style={[styles.timeline, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
             <ThemedText type="small" style={{ color: theme.leather }}>
-              Next up
+              {Platform.OS === 'web' ? 'Next up' : 'Next up · tap a bill to toggle its reminder'}
             </ThemedText>
             {weekBills.map((bill) => (
               <Pressable
@@ -345,10 +311,11 @@ export default function TodayScreen() {
                 accessibilityRole="switch"
                 accessibilityState={{ checked: !!reminders[bill.name] }}
                 accessibilityLabel={`Remind me the day before ${bill.name}`}
-                onPress={() => toggleReminder(bill.name)}
+                disabled={Platform.OS === 'web'}
+                onPress={() => void toggleReminder(bill.name)}
                 style={styles.timelineRow}>
                 <ThemedText type="small" themeColor="textSecondary" style={styles.timelineDay}>
-                  {weekday(bill.dueDay)}
+                  {weekday(bill.date!)}
                 </ThemedText>
                 <View style={[styles.timelineDot, { backgroundColor: theme.brass }]} />
                 <ThemedText type="small" style={styles.flex} numberOfLines={1}>
@@ -371,7 +338,7 @@ export default function TodayScreen() {
                 {view.unsure} {view.unsure === 1 ? 'charge needs' : 'charges need'} you
               </ThemedText>
               <ThemedText type="small" themeColor="textSecondary">
-                About {Math.max(10, Math.round(view.unsure * 7 / 10) * 10)} seconds. Penny filed the rest.
+                Review similar charges together.
               </ThemedText>
             </View>
             <ThemedText type="smallBold" style={{ color: theme.primary }}>
@@ -390,12 +357,12 @@ export default function TodayScreen() {
             setExpenseDraft({
               name: '',
               amount: '',
-              date: `${view.safe.month}-01`,
+              date: daysFrom(now, 30),
             })
           }>
           <ThemedText type="small" themeColor="textSecondary" style={styles.center}>
             {view.setAsides.length > 0
-              ? `Setting aside ${formatMoney(view.setAsideMonthly)} a month for yearly costs · add one`
+              ? `Setting aside ${formatMoney(view.setAsideMonthly)} a month for upcoming costs · add one`
               : 'Add a yearly or one-time cost to set aside for'}
           </ThemedText>
         </Pressable>

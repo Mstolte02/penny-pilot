@@ -9,7 +9,6 @@ import {
   PennyBadge,
   PillButton,
   Screen,
-  SpeechBubble,
 } from '@/components/penny-ui';
 import { ExtraDollarPanel } from '@/components/extra-dollar-panel';
 import { SpreadItOptions } from '@/components/spread-it-options';
@@ -32,7 +31,8 @@ import { formatMoney } from '@/domain/mobile-finance';
 import { lifeStagePlan } from '@/domain/obligations';
 import { useTheme } from '@/hooks/use-theme';
 import { useFinance } from '@/services/finance-store';
-import { computeSafeToSpend, useSetAsideOff } from '@/services/safe-to-spend';
+import { useDailyPlan } from '@/services/safe-to-spend';
+import { dailyLimit } from '@/domain/daily-plan';
 
 type Verdict = keyof typeof affordVerdicts;
 
@@ -47,18 +47,14 @@ export default function AffordScreen() {
   const theme = useTheme();
   const params = useLocalSearchParams<{ mode?: string }>();
   const mode = params.mode === 'extra' ? 'extra' : 'purchase';
-  const { transactions, planLines, goals, lifeProfile, bankAccounts, plannedExpenses, recurringStreams } = useFinance();
+  const { transactions, planLines, goals, lifeProfile, bankAccounts } = useFinance();
   const [amountText, setAmountText] = useState('');
   const [label, setLabel] = useState('');
   const [ranAmount, setRanAmount] = useState<number | null>(null);
   const [spreadMonths, setSpreadMonths] = useState<SpreadMonths | null>(null);
 
-  const setAsideOff = useSetAsideOff();
-  const safe = useMemo(
-    () => computeSafeToSpend({ planLines, transactions, recurringStreams, plannedExpenses, setAsideOff }).safe,
-    [planLines, plannedExpenses, recurringStreams, setAsideOff, transactions]
-  );
-  const amount = Number(amountText.replace(/[^0-9.]/g, '')) || 0;
+  const { safe, check, daily, syncLabel, cash: checking, now } = useDailyPlan();
+  const amount = /^\d*\.?\d{0,2}$/.test(amountText.trim()) && Number.isFinite(Number(amountText)) ? Number(amountText) : 0;
 
   const evaluation = useMemo(() => {
     if (ranAmount == null || ranAmount !== amount || amount <= 0) return null;
@@ -74,17 +70,17 @@ export default function AffordScreen() {
       amount,
       flexibleRemaining: safe.remaining,
       daysLeft: safe.daysLeft,
-      perDay: safe.perDay,
-      upcomingBillsTotal: unpaidFixedBills(planLines, transactions).total,
+      perDay: daily,
+      upcomingBillsTotal: unpaidFixedBills(planLines, transactions, now).total,
       goalMonthlyReserve: goalMonthlyReserve(goals),
-      liquidCash: cash.amount,
+      liquidCash: checking == null ? null : cash.amount,
       monthlyFixed: totals.fixedObligations,
       freeToLive: summary.freeToLive,
       floorSecured: summary.floorSecured,
       floorConfigured: summary.floorConfigured,
       minimumRunwayMonths: lifeStagePlan(lifeProfile.lifeStage).runwayMonths,
     });
-  }, [amount, bankAccounts, goals, lifeProfile, planLines, ranAmount, safe, transactions]);
+  }, [amount, bankAccounts, goals, lifeProfile, planLines, ranAmount, safe, transactions, daily, checking, now]);
 
   const extraContext = useMemo(() => {
     const totals = planObligationTotals(planLines);
@@ -100,9 +96,11 @@ export default function AffordScreen() {
     };
   }, [bankAccounts, lifeProfile, planLines, transactions]);
 
+  const cashShort = check?.left != null ? amount > check.left : checking != null && amount > checking;
+  const after = dailyLimit(safe.remaining, safe.daysLeft, check, amount);
   const chosenSpread = evaluation?.spread?.find((option) => option.months === spreadMonths) ?? null;
   const verdict: Verdict | null = evaluation
-    ? chosenSpread?.allowed
+    ? cashShort ? 'grounded' : chosenSpread?.allowed
       ? 'spread'
       : evaluation.verdict
     : null;
@@ -126,7 +124,7 @@ export default function AffordScreen() {
     <Screen
       eyebrow="Today"
       title={mode === 'extra' ? 'Extra dollar' : 'Check a purchase'}
-      subtitle={mode === 'extra' ? 'Where an extra dollar goes' : 'Yes, tight, or not this month'}
+      subtitle={mode === 'extra' ? 'Where an extra dollar goes' : 'See how your daily budget changes'}
       mascot={<PennyBadge expression="thinking" />}>
       <ScrollView
         style={styles.panel}
@@ -161,7 +159,7 @@ export default function AffordScreen() {
                   setRanAmount(null);
                   setSpreadMonths(null);
                 }}
-                keyboardType="numeric"
+                keyboardType="decimal-pad"
                 placeholder="0"
                 placeholderTextColor={theme.textSecondary}
                 style={[styles.amountInput, { color: theme.text }]}
@@ -178,6 +176,9 @@ export default function AffordScreen() {
                 { color: theme.text, borderColor: theme.border, backgroundColor: theme.background },
               ]}
             />
+            {amountText && !amount ? <ThemedText type="small" themeColor="danger">
+              Enter a positive price with up to two decimal places.
+            </ThemedText> : null}
             <PillButton tone="primary" disabled={amount <= 0} onPress={runForecast}>
               Check
             </PillButton>
@@ -200,10 +201,20 @@ export default function AffordScreen() {
                 </View>
                 <PennyBadge expression={verdictMascot} animated={false} size={56} />
               </View>
-              <ThemedText type="small">{affordVerdicts[verdict].penny}</ThemedText>
+              <ThemedText type="small">
+                {cashShort ? 'This exceeds available checking money' + (check ? ' after bills and set-asides through payday.' : '.')
+                  : verdict === 'spread' ? affordVerdicts.spread.penny
+                  : verdict === 'grounded' ? evaluation.reason : affordVerdicts[verdict].penny}
+              </ThemedText>
+              <ThemedText type="smallBold">
+                Daily limit if paid now · {formatMoney(daily, 2)} → {formatMoney(after, 2)}
+              </ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">
+                {syncLabel} · {check?.left != null ? 'Includes your payday check.' : 'Payday coverage unverified.'}
+              </ThemedText>
               <View style={styles.checks}>
                 {evaluation.checks
-                  .filter((check) => check.id === 'bills' || check.id === 'flexible')
+                  .filter((item) => item.id === 'bills' || item.id === 'flexible' || item.status === 'tight')
                   .map((check) => (
                   <View key={check.id} style={styles.checkRow}>
                     <ThemedText type="smallBold">
@@ -215,14 +226,14 @@ export default function AffordScreen() {
                   </View>
                 ))}
               </View>
-              {evaluation.spread ? (
+              {evaluation.spread && !cashShort ? (
                 <SpreadItOptions
                   options={evaluation.spread}
                   selected={spreadMonths}
                   onSelect={setSpreadMonths}
                 />
               ) : null}
-              <SpeechBubble expression={verdictMascot}>{affordVerdicts[verdict].penny}</SpeechBubble>
+
             </Card>
           </FadeInUp>
         ) : (

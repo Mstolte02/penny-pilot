@@ -27,6 +27,7 @@ export function MonthOverview({
   transactions,
   month,
   monthIn,
+  received,
   monthOut,
   onOpenCharges,
 }: {
@@ -35,6 +36,7 @@ export function MonthOverview({
   /** YYYY-MM */
   month: string;
   monthIn: number;
+  received: number;
   monthOut: number;
   onOpenCharges: (sectionTitle: string) => void;
 }) {
@@ -65,6 +67,9 @@ export function MonthOverview({
             {plan > 0 ? `  of ${formatMoney(plan)} plan` : ''}
           </ThemedText>
         </ThemedText>
+        {monthIn > received && <ThemedText type="small" style={styles.soft}>
+          Planned income {formatMoney(monthIn)} · {formatMoney(monthIn - received)} still expected
+        </ThemedText>}
         <View style={styles.track}>
           <View
             style={[
@@ -79,7 +84,7 @@ export function MonthOverview({
         </View>
         <View style={styles.between}>
           <ThemedText type="small" style={styles.soft}>
-            In {formatMoney(monthIn)}
+            In {formatMoney(received)}
           </ThemedText>
           <ThemedText type="small" style={styles.soft}>
             {left >= 0 ? `Left ${formatMoney(left)}` : `Over ${formatMoney(-left)}`}

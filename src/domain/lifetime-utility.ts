@@ -29,6 +29,8 @@ export const SPREAD_MONTHS = [3, 6, 12] as const;
 export type SpreadMonths = (typeof SPREAD_MONTHS)[number];
 
 export type LifeProfile = {
+  nextPayday?: string;
+  manualStart?: string;
   /** Age in years. Empty until the person fills in Flight Path. */
   age: number | null;
   /** Current annual income, before it is turned into a monthly figure. */
@@ -106,6 +108,8 @@ export function normalizeLifeProfile(value: unknown): LifeProfile {
   const raw = value as Partial<Record<keyof LifeProfile, unknown>>;
   const age = finiteNumber(raw.age);
   return {
+    ...(typeof raw.manualStart === 'string' && raw.manualStart ? { manualStart: raw.manualStart } : {}),
+    ...(typeof raw.nextPayday === 'string' && raw.nextPayday ? { nextPayday: raw.nextPayday } : {}),
     age: age != null && age >= 0 && age <= 120 ? Math.round(age) : null,
     currentAnnualIncome: optionalMoney(raw.currentAnnualIncome),
     monthlyTakeHome: optionalMoney(raw.monthlyTakeHome),
@@ -122,6 +126,7 @@ export function normalizeLifeProfile(value: unknown): LifeProfile {
 export function lifeProfileIsCustomized(profile: LifeProfile): boolean {
   const defaults = defaultLifeProfile();
   return (
+    Boolean(profile.nextPayday) ||
     profile.age != null ||
     profile.currentAnnualIncome != null ||
     profile.monthlyTakeHome != null ||

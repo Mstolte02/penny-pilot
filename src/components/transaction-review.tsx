@@ -15,6 +15,7 @@ import { PennyBadge, Pill, PillButton, SpeechBubble, ToggleChip } from '@/compon
 import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
 import type { Category, Subcategory, Transaction } from '@/domain/finance';
+import { validDay } from '@/domain/daily-plan';
 import { categorizationService } from '@/services';
 import type { CategorizationSuggestion } from '@/services/contracts';
 import type { StoredTransaction } from '@/services/finance-store';
@@ -53,6 +54,7 @@ export type TransactionEditorDraft = {
   title: string;
   id?: string;
   sourceId?: string;
+  subcategory?: string | null;
   date: string;
   merchantName: string;
   category: string;
@@ -732,18 +734,23 @@ function SimilarReviewBody({
 
 export function TransactionEditorModal({
   draft,
+  options,
   onChange,
   onClose,
   onSave,
   onDelete,
 }: {
   draft: TransactionEditorDraft | null;
+  options: CategoryOption[];
   onChange: (draft: TransactionEditorDraft | null) => void;
   onClose: () => void;
   onSave: () => void;
   onDelete?: () => void;
 }) {
   const theme = useTheme();
+  const manual = draft?.mode === 'manual';
+  const validAmount = /^\d*\.?\d{0,2}$/.test(draft?.amount.trim() ?? '') && Number(draft?.amount) > 0;
+  const subcategories = options.find(item => item.category === draft?.category)?.subcategories ?? [];
   const update = (patch: Partial<TransactionEditorDraft>) => {
     if (!draft) return;
     onChange({ ...draft, ...patch });
@@ -775,6 +782,13 @@ export function TransactionEditorModal({
               </View>
 
               <EditorField
+                label="Amount"
+                value={draft?.amount ?? ''}
+                onChangeText={(value) => update({ amount: value })}
+                keyboardType="decimal-pad"
+                placeholder="0.00"
+              />
+              <EditorField
                 label="Merchant"
                 value={draft?.merchantName ?? ''}
                 onChangeText={(value) => update({ merchantName: value })}
@@ -785,24 +799,23 @@ export function TransactionEditorModal({
                 onChangeText={(value) => update({ date: value })}
                 placeholder="YYYY-MM-DD"
               />
-              <EditorField
-                label="Category"
-                value={draft?.category ?? ''}
-                onChangeText={(value) => update({ category: value })}
-              />
-              <EditorField
-                label="Amount"
-                value={draft?.amount ?? ''}
-                onChangeText={(value) => update({ amount: value })}
-                keyboardType="decimal-pad"
-                placeholder="0.00"
-              />
+              {manual && draft?.kind === 'expense' ? <>
+                <CategorySelector label="Category" value={draft.category}
+                  options={['Uncategorized', ...options.map(item => item.category).filter(name => !['Income', 'Transfers'].includes(name))]}
+                  onChange={category => {
+                    const choices = options.find(item => item.category === category)?.subcategories ?? [];
+                    update({ category, subcategory: choices.length === 1 ? choices[0] : null });
+                  }} />
+                {subcategories.length > 1 && <CategorySelector label="Budget line" value={draft.subcategory ?? ''}
+                  options={subcategories} onChange={subcategory => update({ subcategory })} />}
+              </> : !manual ? <EditorField label="Category" value={draft?.category ?? ''}
+                onChangeText={category => update({ category })} /> : null}
               {draft?.mode === 'manual' ? (
                 <View style={styles.importActions}>
                   <ToggleChip
                     label="Expense"
                     selected={draft.kind === 'expense'}
-                    onPress={() => update({ kind: 'expense' })}
+                    onPress={() => update({ kind: 'expense', ...(draft.kind !== 'expense' ? { category: 'Uncategorized', subcategory: null } : {}) })}
                   />
                   <ToggleChip
                     label="Income"
@@ -818,7 +831,10 @@ export function TransactionEditorModal({
               ) : null}
 
               <View style={styles.editorActions}>
-                <PillButton tone="primary" onPress={onSave}>
+                {manual && (!validDay(draft.date) || (draft.amount !== '' && !validAmount)) &&
+                  <ThemedText type="small" themeColor="danger">Use a valid date and a positive amount with up to two decimal places.</ThemedText>}
+                <PillButton tone="primary" disabled={manual && (!validAmount || !validDay(draft.date))}
+                  onPress={onSave}>
                   Save
                 </PillButton>
                 <PillButton onPress={onClose}>Cancel</PillButton>
@@ -851,6 +867,7 @@ function EditorField({
     <View style={styles.editorField}>
       <ThemedText type="smallBold">{label}</ThemedText>
       <TextInput
+        accessibilityLabel={label}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}

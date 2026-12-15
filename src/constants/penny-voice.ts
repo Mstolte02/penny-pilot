@@ -15,7 +15,7 @@ export const WIZARD_STATE_KEY = 'penny:wizardState';
 /** Verdicts for the "Can I afford this?" forecast. */
 export const affordVerdicts = {
   clear: {
-    title: 'Yes',
+    title: 'Fits the plan',
     penny: 'This fits what is left this month.',
   },
   caution: {
@@ -23,8 +23,8 @@ export const affordVerdicts = {
     penny: 'It can fit, but the rest of the month gets tighter.',
   },
   grounded: {
-    title: 'Not this month',
-    penny: 'This month cannot hold it without crowding bills.',
+    title: 'Needs more room',
+    penny: 'Check the limits below before making this purchase.',
   },
   spread: {
     title: 'Spread it',
@@ -134,11 +134,11 @@ export const emptyStates = {
  * and kind. Never a shame notification, ever.
  */
 export const notificationTemplates = {
-  morningBriefing: (safeToday: string) => `Safe to spend today: ${safeToday}.`,
+  morningBriefing: () => 'Open Penny to check today’s budget and upcoming bills.',
   billHeadsUp: (name: string, amount: string) => `${name} (${amount}) is due tomorrow.`,
   turbulence: (category: string) =>
     `${category} is ahead of the usual month. A quieter week evens it out.`,
-  weeklyReport: (net: string) => `This month: ${net} left. Open Month for the full picture.`,
+  weeklyReport: () => 'Your monthly check-in is here. See what changed in your report.',
   goalMilestone: (goal: string, pct: number) => `${goal} just passed ${pct}%.`,
 } as const;
 

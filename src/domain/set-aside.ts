@@ -105,18 +105,20 @@ export function yearlyFromCharges(transactions: Charge[], now: Date = new Date()
 }
 
 export function plannedSetAsides(
-  expenses: { id: string; name: string; date: string; amount: number }[],
+  expenses: { id: string; name: string; date: string; amount: number; startMonth?: string }[],
   now: Date = new Date()
 ): SetAsideItem[] {
   const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const today = localDay(now);
-  const [nowYear, nowMonth] = month.split('-').map(Number);
   const items: SetAsideItem[] = [];
   for (const expense of expenses) {
     if (!(expense.amount > 0) || !expense.date) continue;
     // Once the day has come, the purchase itself counts as spending. Holding the
     // money back as well would count it twice.
     if (expense.date.slice(0, 10) < today) continue;
+    // Keep the monthly installment stable as the due date gets closer.
+    const start = expense.startMonth && expense.startMonth <= month ? expense.startMonth : month;
+    const [nowYear, nowMonth] = start.split('-').map(Number);
     const when = expense.date.slice(0, 7);
     const [year, monthNumber] = when.split('-').map(Number);
     const months = Math.max(1, (year - nowYear) * 12 + (monthNumber - nowMonth) + 1);

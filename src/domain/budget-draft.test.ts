@@ -41,6 +41,12 @@ describe('budget draft', () => {
     expect(bills.find((bill) => bill.name === 'Subscriptions')?.amount).toBe(27);
   });
 
+  test('starting rent-free creates no phantom fixed bills', () => {
+    const draft = manualDraft(3100, 0);
+    expect(draft.lines.map(line => line.type)).toEqual(['flexible']);
+    expect(draftSafeToSpend(draft.lines, [], new Date(2026, 11, 14)).perDay).toBeCloseTo(100);
+  });
+
   test('a manual pay and rent produce a draft with something left to spend', () => {
     const draft = manualDraft(4000, 1500, 'Rent');
     expect(draft.incomeMonthly).toBe(4000);

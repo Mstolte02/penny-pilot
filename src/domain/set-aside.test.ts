@@ -49,6 +49,13 @@ describe('yearly set-aside', () => {
     expect(monthlySetAsideTotal(items, new Set(['tires']))).toBe(86);
   });
 
+  test('a new planned expense keeps its original monthly installment', () => {
+    const charges = [{ id: 'tires', name: 'Tires', date: '2027-02-18', amount: 300, startMonth: '2026-12' }];
+    expect(plannedSetAsides(charges, new Date(2026, 11, 21))[0].monthlyAmount).toBe(100);
+    expect(plannedSetAsides(charges, new Date(2027, 0, 15))[0].monthlyAmount).toBe(100);
+    expect(plannedSetAsides(charges, new Date(2027, 1, 1))[0].monthlyAmount).toBe(100);
+  });
+
   test('a planned cost stops being held back once its day has passed', () => {
     const before = plannedSetAsides(
       [{ id: 'trip', name: 'Trip', date: '2026-06-20', amount: 600 }],

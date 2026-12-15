@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
@@ -119,7 +119,7 @@ export function BillsBoard({
         </View>
         <View style={styles.right}>
           <ThemedText type="smallBold">{formatMoney(bill.amount)}</ThemedText>
-          {!bill.paid ? (
+          {!bill.paid && bill.dueDay != null && Platform.OS !== 'web' ? (
             <Pressable
               onPress={() => onToggleReminder(bill.name)}
               hitSlop={8}

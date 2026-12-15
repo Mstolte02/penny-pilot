@@ -112,9 +112,19 @@ export async function applyReminders(plans: PlannedReminder[]) {
 
 const BILL_REMINDERS_KEY = 'penny:billReminders';
 
-export async function scheduleCurrentReminders(input: {
-  safeLabel: string;
-  monthLeftLabel: string;
+// Serialize cancellation and replacement when a bank refresh and preference change overlap.
+let queued = Promise.resolve();
+export function scheduleCurrentReminders(input: Parameters<typeof reschedule>[0]) {
+  queued = queued.then(() => reschedule(input)).catch(error => console.warn('Could not schedule reminders', error));
+  return queued;
+}
+
+export function clearReminders() {
+  queued = queued.then(() => applyReminders([])).catch(() => {});
+  return queued;
+}
+
+async function reschedule(input: {
   bills: { name: string; amount: number; dueDay: number | null }[];
   paceCategory: string | null;
   goalNote: string | null;
@@ -134,8 +144,6 @@ export async function scheduleCurrentReminders(input: {
   await applyReminders(
     planReminders({
       prefs,
-      safeLabel: input.safeLabel,
-      monthLeftLabel: input.monthLeftLabel,
       bills: input.bills.map((bill) => ({
         name: bill.name,
         amountLabel: formatMoney(bill.amount),
@@ -149,7 +157,7 @@ export async function scheduleCurrentReminders(input: {
   );
 }
 
-export type ReminderPath = '/' | '/budget' | '/transactions';
+export type ReminderPath = PlannedReminder['path'];
 
 export function listenForReminderOpens(onPath: (path: ReminderPath) => void) {
   if (Platform.OS === 'web') return () => {};
@@ -159,7 +167,7 @@ export function listenForReminderOpens(onPath: (path: ReminderPath) => void) {
     if (removed) return;
     subscription = Notifications.addNotificationResponseReceivedListener((response) => {
       const path = response.notification.request.content.data?.path;
-      if (path === '/' || path === '/budget' || path === '/transactions') onPath(path);
+      if (path === '/' || path === '/budget' || path === '/transactions' || path === '/logbook') onPath(path);
     });
   });
   return () => {

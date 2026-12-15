@@ -248,7 +248,8 @@ export default function PlanScreen() {
     }));
   }, [lines, adjustments, transactions]);
 
-  const monthlyIncome = useMemo(() => observedMonthlyIncome(transactions), [transactions]);
+  const monthlyIncome = useMemo(() => lifeProfile.monthlyTakeHome || observedMonthlyIncome(transactions),
+    [lifeProfile.monthlyTakeHome, transactions]);
   const obligationTotals = useMemo(() => planObligationTotals(lines), [lines]);
   const lifetime = useMemo(
     () =>
@@ -433,7 +434,7 @@ export default function PlanScreen() {
     setExpenseEditor({
       id: expense?.id,
       name: expense?.name ?? '',
-      date: expense?.date ?? monthInputAfter(todayLocal(), 6),
+      date: expense ? (expense.date.length === 7 ? expense.date + '-01' : expense.date) : monthInputAfter(todayLocal(), 6) + '-01',
       amount: expense ? String(expense.amount) : '',
     });
   };
@@ -445,6 +446,7 @@ export default function PlanScreen() {
       id,
       name: expenseEditor.name.trim() || 'Planned expense',
       date: expenseEditor.date,
+      startMonth: todayLocal().slice(0, 7),
       amount: Number(expenseEditor.amount.replace(/[^0-9.]/g, '')) || 0,
     };
     setPlannedExpenses((current) =>
@@ -552,7 +554,8 @@ export default function PlanScreen() {
 
   const now = new Date();
   const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  const monthIn = incomeByMonth(transactions)[thisMonth] || lifeProfile.monthlyTakeHome || monthlyIncome || 0;
+  const received = incomeByMonth(transactions)[thisMonth] ?? 0;
+  const monthIn = Math.max(received, monthlyIncome);
   const monthOut = monthlySpend(transactions).find((row) => row.month === thisMonth)?.total ?? 0;
   const showGoals = params.tool === 'goals';
   const showRetirement = params.tool === 'retirement';
@@ -603,9 +606,11 @@ export default function PlanScreen() {
           ) : null}
 
           <View style={styles.topRow}>
-            <ThemedText type="smallBold">
-              {calm ? 'This month' : moveMode ? 'Moving money' : 'Editing the plan'}
-            </ThemedText>
+            {calm ? <PillButton tone="primary" onPress={() => router.push({ pathname: '/logbook', params: { tab: 'report' } })}>
+              Monthly report
+            </PillButton> : <ThemedText type="smallBold">
+              {moveMode ? 'Moving money' : 'Editing the plan'}
+            </ThemedText>}
             {calm ? (
               <PillButton tone="quiet" onPress={() => setMenuOpen((value) => !value)}>
                 Edit plan ▾
@@ -670,6 +675,7 @@ export default function PlanScreen() {
               transactions={transactions}
               month={thisMonth}
               monthIn={monthIn}
+              received={received}
               monthOut={monthOut}
               onOpenCharges={setDetailSection}
             />
@@ -677,7 +683,7 @@ export default function PlanScreen() {
             <ThemedText type="small" themeColor="textSecondary">
               {formatMoney(totalCapacity)} planned monthly
               {monthlyIncome > 0
-                ? ` · ${formatMoney(Math.max(0, savingsTarget))} unassigned from average income`
+                ? ` · ${formatMoney(Math.max(0, savingsTarget))} unassigned from planned income`
                 : ''}
             </ThemedText>
           )}

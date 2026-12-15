@@ -211,11 +211,11 @@ export default function HangarScreen() {
     remember(id);
     setTool(null);
     if (href === '/afford') router.push({ pathname: '/afford', params: { mode: 'extra' } });
-    else router.push(href);
+    else router.push({ pathname: href, params: { tab: 'networth' } });
   };
 
   return (
-    <Screen eyebrow="Tools" title="Hangar" subtitle="Learn the app, and add the tools you want." showMenu>
+    <Screen eyebrow="Penny Pilot" title="Money tools" subtitle="Learn the app, and add the tools you want." showMenu>
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
         <FlightSchool />
         <ThemedText type="small" style={{ color: theme.leather }}>

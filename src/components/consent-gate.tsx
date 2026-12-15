@@ -12,10 +12,9 @@ import { useConsent } from '@/hooks/use-consent';
 import { useTheme } from '@/hooks/use-theme';
 
 /**
- * First-run consent gate. Blocks the app until the user affirmatively agrees to the
- * Privacy Policy for the current consent version. Agreement is recorded locally (so
- * it survives with no account) and mirrored to the server audit trail when signed in.
- * Once granted, this renders its children unchanged.
+ * Consent gate for a new privacy-policy version. Shown when setup is already done and
+ * the saved agreement is for an older version. Agreement is recorded on the device and
+ * copied to the account. Once granted, this renders its children unchanged.
  */
 export function ConsentGate({ children }: { children: React.ReactNode }) {
   const { status, grant } = useConsent();

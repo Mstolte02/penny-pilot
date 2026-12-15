@@ -413,9 +413,11 @@ export default function AccountScreen() {
             <Card>
               <ThemedText type="smallBold">Delete account</ThemedText>
               <ThemedText type="small" themeColor="textSecondary">
-                Permanently deletes your account and everything synced to our backend
-                (transactions, accounts, budgets, goals) and revokes any connected bank at
-                Plaid. This cannot be undone.
+                Permanently deletes your account. Penny asks Plaid to disconnect each bank
+                first. If a bank cannot be disconnected, the account stays and you can try
+                again. When it works, your profile and everything saved with the account are
+                removed, including transactions, budgets, and goals, and the plan on this
+                device is cleared. This cannot be undone.
               </ThemedText>
               <View style={styles.actions}>
                 {confirmingDelete ? (

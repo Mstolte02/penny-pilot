@@ -65,8 +65,9 @@ reference to the current implementation rather than generic requirements.
   `AsyncStorage` on the device (`src/services/finance-store.tsx`). This is true in `mock`
   mode and in `nhost` mode. `AsyncStorage` is not encrypted by default on either platform.
   This is an accepted limitation today. It is the same tier of data that a user's own
-  banking app or spreadsheet keeps on the device. Review it again if the no-account mode
-  becomes a permanent product option.
+  banking app or spreadsheet keeps on the device. Sign-in is required before the app is
+  used, so this cache belongs to an account. Sign-out and account deletion clear the plan
+  the app treats as that account's data.
 
 ## Key management
 

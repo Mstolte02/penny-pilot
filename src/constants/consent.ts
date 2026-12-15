@@ -21,7 +21,7 @@ export const CONSENT_STORAGE_KEY = 'penny:consent';
  * The same string is the Hasura insert preset in
  * `nhost/metadata/databases/default/tables/public_user_consents.yaml`. Change both.
  */
-export const CONSENT_VERSION = '2026-07-19';
+export const CONSENT_VERSION = '2026-12-14';
 
 export const PRIVACY_POLICY_URL = 'https://penny-pilot.net/privacy';
 
@@ -48,9 +48,10 @@ export const consentCopy = {
   intro:
     'Penny handles money data, so here is what happens to yours before you start. Nothing is buried in fine print.',
   points: [
-    'Without an account, everything stays on this device and Penny never sees it.',
-    'If you sign in or connect a bank, your data syncs to our servers so it works across devices.',
-    'We never sell your data, show ads, or use tracking SDKs. You can delete everything anytime.',
+    'You need an account. Sign in with Apple or Google. Penny stores the email and name they share, plus the budget and transactions you keep.',
+    'Connecting a bank is optional. If you do, Plaid shares your accounts and transactions. Penny never sees your bank password.',
+    'Sorting charges sends merchant names and rounded amounts to an AI for a category guess. Not your name, email, or account numbers.',
+    'Penny does not sell your data or show ads. Delete Account in Settings removes the account. Email works if you cannot open the app.',
   ],
   agreeLabel: 'I agree to the Privacy Policy',
   cta: 'Agree and continue',

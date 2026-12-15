@@ -4,10 +4,11 @@
 **Prepared:** 2026-07-05
 **Basis:** [docs/security/data-classification-handling.md](security/data-classification-handling.md) and the current codebase.
 
-Apple's definition of "collect" is **transmitted off the device**. Penny Pilot's local-only
-mode (no sign-in, CSV import) transmits nothing, so it doesn't count as collection — the
-answers below cover what happens when a user signs in and/or links a bank, since the
-label must describe the app's full capability.
+Apple's definition of "collect" is **transmitted off the device**. The shipped app
+requires Apple or Google sign-in before use, so account data and the plan are sent to
+Nhost. A bank link is optional. A CSV import is read on the device and then saved to the
+account. The answers below cover that full path. A developer `mock` data source exists
+for local work and is not a release build.
 
 > **Re-check this document when anything changes:** adding crash reporting (Sentry),
 > analytics, or an AI categorization backend all change these answers, and the label must
@@ -66,6 +67,8 @@ hosted from `public/privacy/index.html`).
 3. The Plaid data flow must be represented (it is, under Other Financial Info) even
    though Plaid is a third party — Apple's questionnaire covers "you or your third-party
    partners."
-4. AI category suggestions send merchant names, their amounts, the user's category names
-   and a few of the user's own sorting examples to Anthropic. That is Other Financial Info,
-   which the label already declares. No identity data goes to Anthropic.
+4. AI category suggestions send merchant names, rounded amounts, the bank's category, a
+   prior pick, the user's category names, and up to 40 of the user's own sorting examples
+   to Anthropic. That is Other Financial Info, which the label already declares. No name,
+   email, or user id goes to Anthropic. The repo does not record Anthropic's retention
+   period or a no-training term.

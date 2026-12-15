@@ -23,14 +23,14 @@ so there is no reason to retain data beyond the account's life.
 
 | Data | Where it lives | Retention | Deletion trigger |
 |---|---|---|---|
-| On-device data (no account): transactions, budgets, goals, imports | The device only | Until the user erases it or removes the app | "Erase and start fresh" (`src/app/auth.tsx`) or app deletion — immediate |
+| Working copy on the device (transactions, budgets, goals, imports) | The device, for a signed-in account. Sign-in is required before the app is used. | Until sign-out, erase, account deletion, or app removal | Sign-out and Delete Account clear this plan. "Erase and start fresh" (`src/app/auth.tsx`) clears the on-device plan and does not delete the account. |
 | Sign-in identity (user id, email, display name, linked Apple/Google id) | Nhost Auth `auth.users` | Life of the account | Account deletion |
 | Profile (email, display name, user id) | Nhost Postgres `profiles` | Life of the account | Account deletion (cascade from `auth.users`) |
 | Financial records: transactions, accounts, categories, budgets, goals, merchant rules, forecasts, saved app state | Nhost Postgres (user-owned tables) | Life of the account | Account deletion (cascade) |
 | Plaid Item + encrypted access token | Nhost Postgres `plaid_items` | Until the bank is disconnected or the account is deleted | Disconnect request, or account deletion — token also revoked at Plaid |
 | Consent records | Nhost Postgres `user_consents` | Life of the account (immutable audit trail while it exists) | Account deletion (cascade) |
 | Auth session tokens | Device Keychain/Keystore (phone); `localStorage` (web) | Until sign-out or session expiry (refresh token: 30 days) | Sign-out, account deletion |
-| Merchant data sent for AI category guesses | Anthropic API (in transit to the `categorize-merchants` function) | Penny Pilot keeps only the returned guess, in the user's own data | TODO(owner): confirm Anthropic's API retention period and record it here |
+| Merchant data sent for AI category guesses | Anthropic API, called by `categorize-merchants`. The prompt is not stored as its own row. The returned guess is saved on the device; an accepted category is part of the user's data. | Penny Pilot's copy follows the user's data. Anthropic's retention of API inputs is not recorded in this repo, so this policy does not state a period or a no-training term. | Confirm Anthropic's current API terms for this account and write the period here before promising one. |
 | Backend logs / operational telemetry | Nhost platform defaults | Per Nhost's retention | Aged out by the platform. TODO(owner): confirm the Nhost log retention period for the current plan |
 
 Penny Pilot keeps **no independent backups outside Nhost**. TODO(owner): confirm whether
@@ -43,10 +43,11 @@ archive it separately.
 
 ### Self-service, in-app (primary path)
 
-- **On-device data:** Settings → *Start fresh* → "Erase and start fresh" clears all locally
-  stored data immediately.
-- **Full account deletion:** Settings (the gear icon, or the flight bag menu) → *Delete
-  account* → "Delete my account" (visible when signed in). The app calls the
+- **On-device plan:** Settings → *Start fresh* → "Erase and start fresh" clears the plan
+  stored on the device and opens setup again. It does not delete the account or disconnect
+  a bank. It also does not cancel reminders already scheduled on the phone.
+- **Full account deletion:** Settings → *Delete account* → "Delete my account" (visible
+  when signed in). The app calls the
   `delete-account` Nhost Function (`functions/delete-account.ts`). The function:
   1. Checks the caller's access token. It acts only on that user's id.
   2. Revokes every connected Plaid Item at Plaid (`/item/remove`), so no further bank data

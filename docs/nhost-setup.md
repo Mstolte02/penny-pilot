@@ -62,7 +62,7 @@ Hasura verifies session tokens with RS256. `nhost.toml` reads `NHOST_JWT_PUBLIC_
 
 `NHOST_ADMIN_SECRET`, `NHOST_JWT_SECRET` (the rendered RS256 config), `NHOST_GRAPHQL_URL`, and `NHOST_AUTH_URL` are injected into Functions. Do not copy the admin secret into the Expo app or into Vercel.
 
-The consent version `2026-07-19` is a Hasura column preset in `nhost/metadata/databases/default/tables/public_user_consents.yaml`. When `CONSENT_VERSION` in `src/constants/consent.ts` changes, change that preset in the same commit. Clients cannot write `version` or `created_at`.
+The consent version `2026-12-14` is a Hasura column preset in `nhost/metadata/databases/default/tables/public_user_consents.yaml`. When `CONSENT_VERSION` in `src/constants/consent.ts` changes, change that preset in the same commit. Clients cannot write `version` or `created_at`. Deploy this metadata with the app, or new consent rows stay stamped with the previous version.
 
 ## 4. Auth redirect URLs
 

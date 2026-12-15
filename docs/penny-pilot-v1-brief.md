@@ -1,5 +1,9 @@
 # Penny Pilot V1 Brief
 
+The shipped backend is Nhost (auth, Postgres, and functions), not Supabase. Supabase
+items below are the original plan. See `docs/nhost-setup.md` and
+`docs/technical-architecture.md`.
+
 ## Product Direction
 
 Penny Pilot is a friendly personal finance app for young professionals and broader App Store users. It helps people create a flexible budget, categorize synced transactions, understand spending and saving habits, and track progress toward major financial goals.

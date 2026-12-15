@@ -23,10 +23,9 @@ async function readLocalConsent(): Promise<ConsentRecord | null> {
 }
 
 /**
- * Consent gate state. A user must have a locally-recorded consent for the current
- * CONSENT_VERSION before the app is usable; that local record is the offline-safe
- * source of truth (the app works with no account). When a session exists, the same
- * consent is mirrored to the server-side audit trail on a best-effort basis.
+ * Consent gate state. The device record must match the current CONSENT_VERSION.
+ * Sign-in is required before the rest of the app. When a session exists, the same
+ * consent is copied to the server-side audit trail on a best-effort basis.
  */
 export function useConsent() {
   const [status, setStatus] = useState<ConsentStatus>('loading');

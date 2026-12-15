@@ -34,7 +34,7 @@ const ANSWERS: [string, string][] = [
   ],
   [
     'Who sees my bank data?',
-    'You, and the services that run the app. To guess categories, Penny sends merchant names and rounded amounts to its AI, never your name, account or dates. Nothing is sold. The privacy policy has the full list.',
+    'You, and the services in the privacy policy. To guess categories, Penny sends merchant names and rounded amounts to its AI, never your name, email, or dates. Nothing is sold.',
   ],
 ];
 

@@ -111,10 +111,11 @@ platform-level encryption, not application-layer field encryption.** Specificall
 - **Added after submission:** the `categorize-merchants` Function sends some of this data
   to Anthropic (Claude) to guess categories. It sends merchant names, rounded amounts, the
   bank's category, the user's earlier pick, the user's category list, and up to 40 merchants
-  the user already sorted. It never sends dates, account details, the user's name, or
-  email (`functions/_shared/categorize.ts`, `public/privacy/index.html`). The Anthropic key
-  is an Nhost secret and never reaches the app. TODO(owner): confirm and record Anthropic's
-  API data-retention terms for this use.
+  the user already sorted. It never sends dates, account details, the user's name, email,
+  or user id in the prompt (`functions/_shared/categorize.ts`, `public/privacy/index.html`).
+  The Anthropic key is an Nhost secret and never reaches the app. This repo does not record
+  Anthropic's API retention period or a no-training term. The privacy policy does not
+  promise either. Confirm the current terms before stating them.
 
 See [Data Classification & Handling](data-classification-handling.md)
 and [Encryption Standards](encryption-standards.md) for the full breakdown by field.
@@ -156,8 +157,9 @@ captures its own explicit, versioned consent:
 
 - A first-run **consent gate** (`src/components/consent-gate.tsx`) blocks app use until the
   user affirmatively agrees to the Privacy Policy for the current consent version.
-- Agreement is recorded locally (so it holds in the no-account, on-device mode) and
-  mirrored to an immutable, versioned **server-side audit trail** whenever a session exists.
+- Agreement is recorded on the device and copied to an immutable, versioned
+  **server-side audit trail** when a session exists. Sign-in is required before the rest
+  of the app; there is no shipped no-account mode.
   The `user_consents` table is in `nhost/migrations/default/1733356800000_penny_pilot_schema/up.sql`.
   The `user` role can only insert and select its own rows
   (`nhost/metadata/databases/default/tables/public_user_consents.yaml`). Hasura sets

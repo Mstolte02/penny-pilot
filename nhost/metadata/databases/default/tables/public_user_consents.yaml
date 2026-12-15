@@ -25,4 +25,4 @@ insert_permissions:
         - app_version
       set:
         user_id: X-Hasura-User-Id
-        version: "2026-07-19"
+        version: "2026-12-14"

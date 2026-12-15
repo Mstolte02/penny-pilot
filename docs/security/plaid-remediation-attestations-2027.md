@@ -63,10 +63,11 @@ Two enforced access surfaces:
 `nhost/migrations/default/1733356800000_penny_pilot_schema/up.sql` (`user_consents`);
 permissions — `nhost/metadata/databases/default/tables/public_user_consents.yaml` (insert
 and select only; Hasura sets `version` from a preset).
-Consent is *obtained* via a first-run gate and a Plaid data-sharing acknowledgment, and
-*tracked* as versioned, timestamped, immutable rows in `user_consents` (plus a local record
-for the no-account mode). Bumping `CONSENT_VERSION` re-prompts all users and preserves the
-prior record. See Plaid questionnaire Q9.
+Consent is *obtained* on the sign-in screen and again when the policy version changes, plus
+a Plaid data-sharing acknowledgment, and *tracked* as versioned, timestamped, immutable
+rows in `user_consents` (plus a local record). Sign-in is required before the rest of the
+app. Bumping `CONSENT_VERSION` re-prompts users who already finished setup and preserves
+the prior record. See Plaid questionnaire Q9.
 
 **Attest?** Yes.
 

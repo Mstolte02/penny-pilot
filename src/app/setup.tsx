@@ -413,7 +413,7 @@ export default function SetupScreen() {
                 Penny
               </ThemedText>
               <ThemedText style={styles.center} themeColor="textSecondary">
-                Sign in and Penny will build a budget from your bank. We never see your bank password.
+                Sign in to use Penny. A bank connection is optional, and we never see your bank password.
               </ThemedText>
               <Pressable
                 accessibilityRole="checkbox"

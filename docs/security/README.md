@@ -60,8 +60,10 @@ TODO(owner): rebuild the PDFs from these Markdown files before you send them to 
   mobile app never sees a Plaid secret or a raw Plaid access token — only user-scoped
   responses from Functions.
 - **AI category guesses:** the `categorize-merchants` Nhost Function sends merchant names,
-  rounded amounts, and the user's category list to Anthropic's API. It sends no dates,
-  account details, names, or email addresses. The Anthropic API key is a Nhost secret.
+  rounded amounts, the bank's category, a prior pick, the user's category list, and up to
+  40 sorting examples to Anthropic's API. It sends no dates, account details, names, email
+  addresses, or user ids in the prompt. The Anthropic API key is a Nhost secret. Anthropic's
+  retention of that request is not recorded in this repo.
 - **Identity:** Nhost Auth, with Apple and Google as the only sign-in providers in the app
   (`nhost/nhost.toml`, `docs/nhost-setup.md`). The app asks for no password.
 - **Manual/local data path:** users can skip bank linking entirely and import a CSV/XLS

@@ -28,17 +28,11 @@ import {
   type AffordCheckStatus,
   type SpreadMonths,
 } from '@/domain/lifetime-utility';
-import { formatMoney, safeToSpendToday } from '@/domain/mobile-finance';
-import {
-  mergeSetAsides,
-  monthlySetAsideTotal,
-  plannedSetAsides,
-  yearlyFromCharges,
-  yearlyFromStreams,
-} from '@/domain/set-aside';
+import { formatMoney } from '@/domain/mobile-finance';
 import { lifeStagePlan } from '@/domain/obligations';
 import { useTheme } from '@/hooks/use-theme';
-import { planFromLines, useFinance } from '@/services/finance-store';
+import { useFinance } from '@/services/finance-store';
+import { computeSafeToSpend, useSetAsideOff } from '@/services/safe-to-spend';
 
 type Verdict = keyof typeof affordVerdicts;
 
@@ -59,17 +53,11 @@ export default function AffordScreen() {
   const [ranAmount, setRanAmount] = useState<number | null>(null);
   const [spreadMonths, setSpreadMonths] = useState<SpreadMonths | null>(null);
 
-  const safe = useMemo(() => {
-    const now = new Date();
-    const monthly = monthlySetAsideTotal(
-      mergeSetAsides(
-        yearlyFromStreams(recurringStreams),
-        yearlyFromCharges(transactions, now),
-        plannedSetAsides(plannedExpenses, now)
-      )
-    );
-    return safeToSpendToday(planFromLines(planLines), transactions, now, monthly);
-  }, [planLines, plannedExpenses, recurringStreams, transactions]);
+  const setAsideOff = useSetAsideOff();
+  const safe = useMemo(
+    () => computeSafeToSpend({ planLines, transactions, recurringStreams, plannedExpenses, setAsideOff }).safe,
+    [planLines, plannedExpenses, recurringStreams, setAsideOff, transactions]
+  );
   const amount = Number(amountText.replace(/[^0-9.]/g, '')) || 0;
 
   const evaluation = useMemo(() => {

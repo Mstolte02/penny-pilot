@@ -1,6 +1,7 @@
 import type { LifeStage } from '@/domain/finance';
 import { philosophyInsights, type DebtCostTag } from '@/domain/obligations';
 import {
+  forecastMonths,
   formatMoney,
   mean,
   monthKey,
@@ -43,6 +44,8 @@ type InsightInput = {
   /** Total flexible budget for the current month and what's been spent against it. */
   flexBudget: number;
   flexSpent: number;
+  /** Monthly set-aside for yearly and planned costs. It is not spending money. */
+  setAside?: number;
   now?: Date;
   /** Lifetime-utility context. Omitted callers keep the original spending insights only. */
   philosophy?: {
@@ -79,9 +82,9 @@ function categoryBaselines(
   month: string,
   windowMonths: number
 ) {
-  const months = uniqueMonths(transactions)
-    .filter((m) => m < month)
-    .slice(-windowMonths);
+  // Full months before `month` only: a part first month would pull the baseline down.
+  const [year, monthNumber] = month.split('-').map(Number);
+  const months = forecastMonths(transactions, new Date(year, monthNumber - 1, 1)).slice(-windowMonths);
   if (months.length === 0) return { months: 0, byCategory: new Map<string, number>() };
 
   const totals = new Map<string, number>();
@@ -332,12 +335,13 @@ function weekendInsight(input: InsightInput, now: Date): PennyInsight | null {
 
 /** Month budget position — the classic, said with a number instead of a vibe. */
 function budgetPositionInsight(input: InsightInput, now: Date): PennyInsight | null {
-  if (input.flexBudget <= 0) return null;
+  const budget = input.flexBudget - Math.max(0, input.setAside ?? 0);
+  if (budget <= 0) return null;
   const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const elapsed = now.getDate() / daysInMonth;
-  const burn = input.flexSpent / input.flexBudget;
+  const burn = input.flexSpent / budget;
   const daysLeft = daysInMonth - now.getDate() + 1;
-  const remaining = Math.max(0, input.flexBudget - input.flexSpent);
+  const remaining = Math.max(0, budget - input.flexSpent);
 
   if (burn > 1) {
     return {

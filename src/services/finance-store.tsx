@@ -41,7 +41,7 @@ import {
 import { userFacingError } from '@/services/user-facing-error';
 import { appStateService, authService, bankSyncService } from '@/services';
 import { suggestBudget, applySuggestedPlan, rememberAutoPlan, type RecurringStream } from '@/domain/suggested-budget';
-import { buildBankTransactions, type CategorySource } from '@/services/bank-feed';
+import { buildBankTransactions, orphanedUserEdits, type CategorySource } from '@/services/bank-feed';
 import { guessFromRules } from '@/services/category-rules';
 import {
   HISTORY_PENDING_KEY,
@@ -49,6 +49,7 @@ import {
   HISTORY_PENDING_WINDOW_MS,
   shouldForceHistorySync,
 } from '@/services/history-sync';
+import { dropRowsAlreadyPresent, mergeBankRowsOverImports } from '@/services/import-dedupe';
 import { normalizeMerchantKey, rememberedMerchantChoice } from '@/services/merchant-memory';
 
 /**
@@ -169,9 +170,27 @@ function persistCollection<K extends keyof Collections>(key: K, value: Collectio
   AsyncStorage.setItem(`${DB_PREFIX}${key}`, JSON.stringify(value)).catch(() => {});
 }
 
+/**
+ * Categorized bank rows whose bank is no longer in the feed (disconnected or being
+ * linked again). They are kept aside, never shown or counted, so a re-link can give
+ * the new rows the person's categories back.
+ */
+const ORPHANED_EDITS_KEY = `${DB_PREFIX}orphanedBankEdits`;
+const ORPHANED_EDITS_MAX = 3000;
+
+async function readOrphanedEdits(): Promise<StoredTransaction[]> {
+  try {
+    const raw = await AsyncStorage.getItem(ORPHANED_EDITS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+    return Array.isArray(parsed) ? (parsed as StoredTransaction[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Wipes every stored collection (used by "start fresh" in settings). */
 export async function clearFinanceData() {
-  await AsyncStorage.multiRemove(COLLECTION_KEYS.map((key) => `${DB_PREFIX}${key}`)).catch(
+  await AsyncStorage.multiRemove([...COLLECTION_KEYS.map((key) => `${DB_PREFIX}${key}`), ORPHANED_EDITS_KEY]).catch(
     () => {}
   );
 }
@@ -594,15 +613,45 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       setRecurringStreams(rawRecurring);
       const previous = transactionsRef.current;
       const merchantChoice = (merchant: string) => rememberedMerchantChoice(previous, merchant);
+      const orphans = await readOrphanedEdits();
       // Recategorize every bank row that the person has not edited. Stored Plaid categories
       // are still on the server, so an improved map applies to history already downloaded.
       const bankRows = buildBankTransactions(
         rows,
-        previous,
+        [...previous, ...orphans],
         matchingPlanLines(planLinesRef.current),
         merchantChoice
       );
-      const next = [...previous.filter((transaction) => transaction.source !== 'bank'), ...bankRows];
+      const stillOrphaned = orphanedUserEdits([...previous, ...orphans], bankRows);
+      const orphanIds = new Set<string>();
+      const nextOrphans = stillOrphaned
+        .filter((row) => (orphanIds.has(row.id) ? false : (orphanIds.add(row.id), true)))
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .slice(0, ORPHANED_EDITS_MAX);
+      AsyncStorage.setItem(ORPHANED_EDITS_KEY, JSON.stringify(nextOrphans)).catch(() => {});
+      // A bank row that arrives for a charge the person already imported from a file
+      // replaces the imported copy, so it is not counted twice. A category the person
+      // chose on the imported copy moves to the bank row.
+      const merged = mergeBankRowsOverImports(previous, bankRows);
+      const droppedById = new Map(merged.dropped.map((row) => [row.id, row]));
+      const carried = new Map<string, StoredTransaction>();
+      for (const match of merged.matches) {
+        const imported = droppedById.get(match.droppedId);
+        if (imported?.categorySource === 'user') carried.set(match.matchedId, imported);
+      }
+      const next = carried.size
+        ? merged.transactions.map((row) => {
+            const imported = carried.get(row.id);
+            if (!imported || row.categorySource === 'user') return row;
+            return {
+              ...row,
+              category: imported.category,
+              subcategory: imported.subcategory,
+              categorySource: 'user' as const,
+              needsReview: false,
+            };
+          })
+        : merged.transactions;
       transactionsRef.current = next;
       setTransactionsState(next);
       persistCollection('transactions', next);
@@ -1149,7 +1198,12 @@ export function FinanceProvider({ children }: PropsWithChildren) {
         setTransactions((previous) => {
           const hasUserData = previous.some((transaction) => transaction.source !== 'sample');
           const nextBase = hasUserData ? previous : previous.filter((transaction) => transaction.source !== 'sample');
-          return [...nextBase, ...rows];
+          // The preview already drops file rows that are in the bank feed. Check again
+          // here, because a sync can land between the preview and this tap.
+          const imported = rows.filter((row) => row.source === 'import');
+          const others = rows.filter((row) => row.source !== 'import');
+          const fresh = imported.length ? dropRowsAlreadyPresent(imported, nextBase).kept : imported;
+          return [...nextBase, ...others, ...fresh];
         }),
       updateTransaction: (id, patch) =>
         setTransactions((previous) => {

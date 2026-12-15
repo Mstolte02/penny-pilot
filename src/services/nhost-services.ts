@@ -319,8 +319,9 @@ export const nhostBankSyncService: BankSyncService = {
       const data = await graphql<{ transactions: Record<string, unknown>[] }>(
         `query Feed($limit: Int!, $offset: Int!) {
           transactions(order_by: [{date: desc}, {id: asc}], limit: $limit, offset: $offset) {
-            id date merchant_name original_description amount kind pending excluded_from_budget
+            id provider_transaction_id date merchant_name original_description amount kind pending excluded_from_budget
             raw_provider_payload plaid_category
+            account { mask }
             category { name }
             subcategory { name }
           }
@@ -335,6 +336,8 @@ export const nhostBankSyncService: BankSyncService = {
       const pfc = pfcFromPayload(payload, row.plaid_category);
       const category = row.category as { name?: string } | null;
       const subcategory = row.subcategory as { name?: string } | null;
+      const account = row.account as { mask?: string | null } | null;
+      const pendingId = (payload as { pending_transaction_id?: unknown }).pending_transaction_id;
       return {
         id: row.id as string,
         date: row.date as string,
@@ -350,6 +353,9 @@ export const nhostBankSyncService: BankSyncService = {
         pfcDetailed: pfc.detailed,
         pfcConfidence: pfc.confidence,
         counterpartyNames: counterpartiesFromPayload(payload),
+        providerTransactionId: (row.provider_transaction_id as string | null) ?? null,
+        pendingTransactionId: typeof pendingId === 'string' ? pendingId : null,
+        accountMask: account?.mask ?? null,
       };
     });
   },

@@ -13,7 +13,7 @@ import type { RecurringStream } from '@/domain/suggested-budget';
  * - A price rise does not drop a subscription. It is flagged.
  */
 
-export type SubscriptionCycle = 'weekly' | 'monthly' | 'yearly';
+export type SubscriptionCycle = 'weekly' | 'biweekly' | 'twice-monthly' | 'monthly' | 'yearly';
 
 export type SubscriptionRow = {
   date: string;
@@ -49,14 +49,27 @@ const BILL_PLAID = /^(RENT_AND_UTILITIES|LOAN_PAYMENTS|TRANSFER|INCOME|BANK_FEES
 
 const PLAID_CYCLE: Record<string, SubscriptionCycle> = {
   WEEKLY: 'weekly',
+  BIWEEKLY: 'biweekly',
+  SEMI_MONTHLY: 'twice-monthly',
   MONTHLY: 'monthly',
-  SEMI_MONTHLY: 'monthly',
   ANNUALLY: 'yearly',
   YEARLY: 'yearly',
 };
 
-const CYCLE_DAYS: Record<SubscriptionCycle, number> = { weekly: 7, monthly: 30.4, yearly: 365 };
-const PER_MONTH: Record<SubscriptionCycle, number> = { weekly: 52 / 12, monthly: 1, yearly: 1 / 12 };
+const CYCLE_DAYS: Record<SubscriptionCycle, number> = {
+  weekly: 7,
+  biweekly: 14,
+  'twice-monthly': 15.2,
+  monthly: 30.4,
+  yearly: 365,
+};
+const PER_MONTH: Record<SubscriptionCycle, number> = {
+  weekly: 52 / 12,
+  biweekly: 26 / 12,
+  'twice-monthly': 2,
+  monthly: 1,
+  yearly: 1 / 12,
+};
 
 function dayNumber(date: string) {
   return Math.round(new Date(`${date}T12:00:00Z`).getTime() / 86400000);
@@ -153,8 +166,10 @@ export function detectSubscriptions(
     const amount = sample?.moneyOut ?? Math.abs(stream?.averageAmount ?? 0);
     if (!(amount > 0)) continue;
     const lastSeen = sample?.date ?? latest;
-    const sinceSeen = latestDay - dayNumber(lastSeen);
-    const active = stream ? stream.isActive && sinceSeen <= CYCLE_DAYS[cycle] * 1.5 : sinceSeen <= CYCLE_DAYS[cycle] * 1.5;
+    // A Plaid stream with no charge in the window yet: trust Plaid's own active flag.
+    const sinceSeen = lastSeen ? latestDay - dayNumber(lastSeen) : 0;
+    const recent = Number.isFinite(sinceSeen) && sinceSeen <= CYCLE_DAYS[cycle] * 1.5;
+    const active = stream ? stream.isActive && (!sample || recent) : recent;
 
     found.push({
       id: key,

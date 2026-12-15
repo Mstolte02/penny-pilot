@@ -1,7 +1,21 @@
 #!/usr/bin/env node
 /**
- * Generates the Sign in with Apple client secret (an ES256-signed JWT) that
- * Supabase's Apple provider requires. Zero dependencies — Node >= 18 only.
+ * Generates a Sign in with Apple client secret (an ES256-signed JWT) from an
+ * Apple .p8 key. Zero dependencies. Node >= 18 only.
+ *
+ * Nhost does not need the output of this script. Nhost Auth reads the .p8 key
+ * itself. In nhost/nhost.toml, [auth.method.oauth.apple] reads these Nhost
+ * secrets (Settings -> Secrets in the Nhost dashboard):
+ *   APPLE_CLIENT_ID    Apple Services ID, for example com.pennypilot.finance.web
+ *   APPLE_TEAM_ID      10-character Apple Team ID
+ *   APPLE_KEY_ID       Sign in with Apple key ID
+ *   APPLE_PRIVATE_KEY  contents of the .p8 key, with the BEGIN and END lines
+ * See docs/nhost-setup.md, step 3.
+ *
+ * Use this script only to test a key, or for a provider that asks for a
+ * ready-made client secret.
+ * TODO(owner): confirm that Apple sign-in on Nhost keeps working after
+ * 6 months with no new secret, then delete this script if nothing uses it.
  *
  * Usage:
  *   node scripts/generate-apple-client-secret.mjs \
@@ -10,12 +24,8 @@
  *     --team-id YOURTEAMID \
  *     --services-id com.pennypilot.finance.web
  *
- * Paste the output into Supabase → Authentication → Providers → Apple →
- * "Secret Key (for OAuth)".
- *
- * IMPORTANT: Apple caps the secret's lifetime at 6 months (this script uses
- * the maximum). Set a reminder to re-run this and update Supabase before it
- * expires, or Apple sign-in silently starts failing.
+ * Apple caps the secret's lifetime at 6 months. This script uses the maximum.
+ * A secret made by this script stops working on the date it prints.
  */
 import { createPrivateKey, sign } from 'node:crypto';
 import { readFileSync } from 'node:fs';

@@ -31,8 +31,8 @@ describe('Plaid token encryption', () => {
 
 describe('sync time budget', () => {
   test('keeps paging until the free-tier budget is used', () => {
-    expect(shouldYield(1_000, true, 1_000 + 6_999)).toBe(false);
-    expect(shouldYield(1_000, true, 1_000 + 7_000)).toBe(true);
+    expect(shouldYield(1_000, true, 1_000 + 4_999)).toBe(false);
+    expect(shouldYield(1_000, true, 1_000 + 5_000)).toBe(true);
     expect(shouldYield(1_000, false, 1_000 + 9_000)).toBe(false);
   });
 });

@@ -2,6 +2,7 @@
 
 **Owner:** Mark Stolte, Founder — markstolte02@gmail.com
 **Prepared:** 2026-07-19
+**Updated:** 2026-12-13 (backend moved from Supabase to Nhost in November 2026)
 **All items due:** 2027-01-07
 
 ## What this is
@@ -20,11 +21,11 @@ truthfully sign that the control is in place as described.
 
 | # | Attestation | Status |
 |---|---|---|
-| 1 | Role-based access control (RBAC) | ✅ Ready |
+| 1 | Role-based access control (RBAC) | ✅ Ready (confirm the permission changes are deployed) |
 | 2 | Process to obtain and track consent | ✅ Ready |
 | 3 | Zero trust access architecture | ✅ Ready |
-| 4 | Robust MFA on the consumer-facing app (Plaid Link) | ✅ Ready (delegated MFA) |
-| 5 | Robust MFA on internal systems handling consumer data | ✅ Ready |
+| 4 | Robust MFA on the consumer-facing app (Plaid Link) | ✅ Ready (delegated MFA; confirm email sign-up is closed) |
+| 5 | Robust MFA on internal systems handling consumer data | ⚠️ Ready after MFA check on Nhost, Vercel, Anthropic |
 | 6 | EOL software monitoring + policy | ✅ Ready |
 | 7 | Data deletion and retention policy | ✅ Ready (export flow is a follow-up) |
 | 8 | Automated de-provisioning for terminated/transferred employees | ✅ Ready (N/A — solo team, policy in place) |
@@ -38,9 +39,17 @@ truthfully sign that the control is in place as described.
 
 **Evidence:** [Access Control Policy](access-control-policy.md).
 Two enforced access surfaces:
-- *Consumer data:* Postgres Row Level Security on every user-owned table
-  (`supabase/migrations/0001_initial_schema.sql`), policy `user_id = auth.uid()`. Privileged
-  writes (`entitlements`, `plaid_items`) have no client write policy — backend roles only.
+- *Consumer data:* Hasura permissions for the `user` role on every user-owned table
+  (`nhost/metadata/databases/default/tables/public_*.yaml`), row filter
+  `user_id = X-Hasura-User-Id`. Hasura sets `user_id` on insert from the session.
+  `entitlements`, `forecast_snapshots`, and `plaid_items` are select-only for the `user`
+  role. Only Nhost Functions write them, with the admin secret, which never leaves the
+  server. The `user` role cannot read `plaid_items.access_token_ciphertext`.
+- Intended state, in progress on this branch: the `user` role reads only its own
+  `auth.users` row. It cannot insert or delete `transactions` or `bank_accounts`. It can
+  update only the category and review columns of `transactions` and the `hidden` flag of
+  `bank_accounts`. `categorize-merchants` has a per-user limit (400 calls an hour, 1,500 a
+  day). TODO(owner): confirm this is deployed before you sign.
 - *Operator/admin:* per-vendor named accounts with least-privilege grants documented for
   when a second person joins.
 
@@ -51,7 +60,9 @@ Two enforced access surfaces:
 **Evidence:** [Privacy Policy](../privacy-policy.md); code — `src/constants/consent.ts`,
 `src/components/consent-gate.tsx`, `src/hooks/use-consent.ts`,
 `src/components/bank-link-button.native.tsx`; schema —
-`supabase/migrations/0003_consent_tracking.sql` (`user_consents`).
+`nhost/migrations/default/1733356800000_penny_pilot_schema/up.sql` (`user_consents`);
+permissions — `nhost/metadata/databases/default/tables/public_user_consents.yaml` (insert
+and select only; Hasura sets `version` from a preset).
 Consent is *obtained* via a first-run gate and a Plaid data-sharing acknowledgment, and
 *tracked* as versioned, timestamped, immutable rows in `user_consents` (plus a local record
 for the no-account mode). Bumping `CONSENT_VERSION` re-prompts all users and preserves the
@@ -63,8 +74,9 @@ prior record. See Plaid questionnaire Q9.
 
 **Evidence:** [Zero Trust Access Architecture](zero-trust-architecture.md).
 No trusted internal network exists; every request is authenticated and authorized on its
-own merits (RLS on data, bearer-token verification on every Edge Function invocation),
-secrets are least-privilege and function-scoped, and "assume breach" is handled by
+own merits (Hasura permissions on data, access-token verification in every Nhost Function
+the app calls, a signature check on the Plaid webhook), secrets are least-privilege and
+held only by Nhost Functions, and "assume breach" is handled by
 encrypting Plaid tokens at the application layer so an authorized DB read still yields no
 usable credential.
 
@@ -73,11 +85,15 @@ usable credential.
 ### 4. Robust MFA on the consumer-facing app where Plaid Link is deployed
 
 **Evidence:** [Password & MFA Policy](password-mfa-policy.md) (end-user section);
-`src/services/supabase-client.ts` (OAuth PKCE).
-Penny Pilot stores no passwords. Sign-in is delegated to Apple and Google via OAuth PKCE,
-so any MFA a user has on their Apple ID / Google account is enforced on their Penny Pilot
-sign-in automatically, and Penny Pilot cannot weaken or bypass it. This is the
-recommended pattern for consumer fintech (no first-party password store to phish).
+`src/services/nhost-services.ts` and `src/services/nhost-client.ts` (OAuth PKCE);
+`nhost/nhost.toml` (`[auth.method.oauth.apple]`, `[auth.method.oauth.google]`).
+The app asks for no password. Sign-in is delegated to Apple and Google through Nhost Auth
+with OAuth PKCE. Any MFA a user has on their Apple ID or Google account applies to their
+Penny Pilot sign-in, and Penny Pilot cannot weaken or bypass it. Nhost Auth's own TOTP MFA
+is off (`[auth.totp] enabled = false`). TODO(owner): `nhost.toml` keeps sign-up open and
+has an `[auth.method.emailPassword]` section, but the app has no email sign-in screen.
+Confirm that no real user can create an email-and-password account, or turn that method
+off, before you sign the "stores no passwords" wording.
 
 **Attest?** Yes, on the basis of delegated/federated MFA. **Caveat to note in the
 attestation:** MFA is provided by the identity providers, not enforced by a first-party
@@ -88,12 +104,15 @@ flag this wording with Plaid rather than over-claiming.
 
 **Evidence:** [Password & MFA Policy](password-mfa-policy.md) (operator/admin section);
 [Access Control Policy](access-control-policy.md).
-Every internal system (GitHub, Supabase, Plaid dashboard, Apple, Google Cloud/Play, Expo)
-requires MFA on a unique, password-manager-generated credential — authenticator app or
-hardware key over SMS where supported. MFA enrollment on all admin accounts was confirmed
-2026-07-05 (founder-attested) and is re-verified each review.
+Every internal system (GitHub, Nhost, Plaid dashboard, Apple, Google Cloud/Play, Expo,
+Vercel, Anthropic Console) requires MFA on a unique, password-manager-generated
+credential — authenticator app or hardware key over SMS where supported. MFA enrollment
+was confirmed on the admin accounts that existed on 2026-07-05 (founder-attested) and is
+re-verified each review. Nhost, Vercel, and Anthropic were not part of that check.
 
-**Attest?** Yes.
+**Attest?** Yes, after the check below. TODO(owner): confirm MFA on the Nhost, Vercel, and
+Anthropic accounts and record it in the [Password & MFA Policy](password-mfa-policy.md)
+table.
 
 ### 6. Monitors EOL software and includes EOL in policy
 
@@ -107,11 +126,14 @@ component is currently past end-of-support.
 ### 7. Data deletion and retention policy
 
 **Evidence:** [Data Retention & Deletion](data-retention-deletion.md); code —
-`supabase/functions/delete-account/index.ts`, `src/app/auth.tsx`;
+`functions/delete-account.ts`, `src/app/auth.tsx`; schema —
+`nhost/migrations/default/1733356800000_penny_pilot_schema/up.sql` (`ON DELETE CASCADE`
+from `auth.users` to `profiles`, and from `profiles` to every user-owned table);
 [Data Classification & Handling](data-classification-handling.md).
 Per-category retention schedule and deletion SLAs, an in-app self-service account-deletion
-action that revokes Plaid Items and cascade-deletes all data, plus on-device erase and an
-email fallback. See Plaid questionnaire Q10.
+action that revokes Plaid Items and then deletes the `auth.users` row, which
+cascade-deletes all data, plus on-device erase and an email fallback. See Plaid
+questionnaire Q10.
 
 **Attest?** Yes for retention + deletion. **Follow-up (not required for this attestation):**
 a self-service in-app *data export* flow is still open.
@@ -132,7 +154,9 @@ automated tool (e.g., an IdP with SCIM de-provisioning) is running, because none
 
 **Evidence:** [Vulnerability Management](vulnerability-management.md).
 GitHub Dependabot alerts enabled on `Mstolte02/penny-pilot` (2026-07-05); `npm audit` before
-dependency upgrades; Expo/Supabase/Plaid/Apple/Google advisories reviewed on their triggers.
+dependency upgrades, and a non-blocking `npm audit --omit=dev` step in CI
+(`.github/workflows/ci.yml`); Expo/Nhost/Plaid/Apple/Google advisories reviewed on their
+triggers.
 
 **Attest?** Yes. **Note:** automated dependency-update PRs (Dependabot version updates /
 Renovate) and a third-party penetration test are documented follow-ups, not blockers for
@@ -162,9 +186,12 @@ A short pre-signature checklist so each "yes" above is true on the day it's sign
 1. Confirm `https://penny-pilot.net/privacy` is live and current (item 11).
 2. Re-verify MFA is enrolled on every admin account in the
    [Password & MFA Policy](password-mfa-policy.md) table (items 4, 5).
-3. Deploy migration `0003_consent_tracking.sql` and the `delete-account` Edge Function to
-   the environment the attestation covers (items 2, 7), and set the
-   `SUPABASE_SERVICE_ROLE_KEY` secret the function needs.
+3. Confirm on the Nhost **Deployments** page that the latest `main` deploy succeeded. That
+   deploy applies the `user_consents` table, the Hasura permissions, and the
+   `delete-account` function to the project the attestation covers (items 1, 2, 7). Nhost
+   gives Functions the admin secret (`NHOST_ADMIN_SECRET`); there is no secret to set by
+   hand for `delete-account`.
 4. Confirm Dependabot alerts are still enabled (item 9).
 5. For items 4 and 8, use the exact wording noted above (delegated MFA; policy-in-place /
    not-yet-applicable) so the attestation is accurate rather than aspirational.
+6. Clear every `TODO(owner)` note in the documents that an item cites as evidence.

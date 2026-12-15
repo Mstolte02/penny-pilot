@@ -53,7 +53,7 @@ type = "RS256"
 corsDomain = ['https://penny-pilot.net', 'http://localhost:8081', 'http://127.0.0.1:8081']
 devMode = false
 enableAllowList = false
-enableConsole = true
+enableConsole = false
 enableRemoteSchemaPermissions = false
 enabledAPIs = ['metadata', 'graphql', 'pgdump', 'config']
 inferFunctionPermissions = true
@@ -102,7 +102,7 @@ default = 'en'
 allowed = ['en']
 
 [auth.user.gravatar]
-enabled = true
+enabled = false
 default = 'blank'
 rating = 'g'
 
@@ -129,7 +129,7 @@ enabled = false
 enabled = false
 
 [auth.method.emailPassword]
-hibpEnabled = false
+hibpEnabled = true
 emailVerificationRequired = true
 passwordMinLength = 9
 
@@ -213,7 +213,7 @@ timeout = 60000
 enabled = false
 
 [auth.misc]
-concealErrors = false
+concealErrors = true
 
 [auth.rateLimit]
 [auth.rateLimit.emails]

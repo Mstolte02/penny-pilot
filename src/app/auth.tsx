@@ -31,8 +31,9 @@ import { useConsent } from '@/hooks/use-consent';
 import { useThemePreference, type ThemePreference } from '@/hooks/theme-preference';
 import { authService } from '@/services';
 import { listUpcomingBills } from '@/domain/lifetime-utility';
-import { formatMoney, safeToSpendToday } from '@/domain/mobile-finance';
-import { planFromLines, useFinance } from '@/services/finance-store';
+import { formatMoney } from '@/domain/mobile-finance';
+import { useFinance } from '@/services/finance-store';
+import { computeSafeToSpend, useSetAsideOff } from '@/services/safe-to-spend';
 import { scheduleCurrentReminders } from '@/services/local-reminders';
 import { userFacingError } from '@/services/user-facing-error';
 
@@ -88,7 +89,17 @@ const NOTIFICATION_DEFAULTS: Record<NotificationKey, boolean> = {
 export default function AccountScreen() {
   const router = useRouter();
   const { preference, setPreference } = useThemePreference();
-  const { resetToSeeds, signOutAndClear, clearLocal, transactions, planLines } = useFinance();
+  const {
+    resetToSeeds,
+    signOutAndClear,
+    clearLocal,
+    transactions,
+    planLines,
+    recurringStreams,
+    plannedExpenses,
+    lifeProfile,
+  } = useFinance();
+  const setAsideOff = useSetAsideOff();
   const { syncToServer: syncConsentToServer } = useConsent();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [status, setStatus] = useState<string>('Checking session...');
@@ -112,7 +123,15 @@ export default function AccountScreen() {
     setNotificationPrefs((current) => {
       const next = { ...current, [key]: !current[key] };
       AsyncStorage.setItem(NOTIFICATION_PREFS_KEY, JSON.stringify(next)).catch(() => {});
-      const safe = safeToSpendToday(planFromLines(planLines), transactions);
+      const numbers = computeSafeToSpend({
+        planLines,
+        transactions,
+        recurringStreams,
+        plannedExpenses,
+        setAsideOff,
+        expectedMonthlyIncome: lifeProfile.monthlyTakeHome,
+      });
+      const safe = numbers.safe;
       const bills = listUpcomingBills(new Date().getDate(), planLines, transactions).map((bill) => ({
         name: bill.name,
         amount: bill.amount,
@@ -120,7 +139,7 @@ export default function AccountScreen() {
       }));
       void scheduleCurrentReminders({
         safeLabel: formatMoney(Math.max(0, safe.perDay)),
-        monthLeftLabel: formatMoney(safe.remaining),
+        monthLeftLabel: formatMoney(numbers.left),
         bills,
         paceCategory: null,
         goalNote: null,

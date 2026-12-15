@@ -1,6 +1,16 @@
 table:
   name: transactions
   schema: public
+object_relationships:
+  - name: category
+    using:
+      foreign_key_constraint_on: category_id
+  - name: subcategory
+    using:
+      foreign_key_constraint_on: subcategory_id
+  - name: account
+    using:
+      foreign_key_constraint_on: account_id
 select_permissions:
   - role: user
     permission:
@@ -28,70 +38,34 @@ select_permissions:
       filter:
         user_id:
           _eq: X-Hasura-User-Id
-insert_permissions:
-  - role: user
-    permission:
-      check: {}
-      columns:
-        - id
-        - account_id
-        - provider_transaction_id
-        - date
-        - merchant_name
-        - normalized_merchant
-        - original_description
-        - amount
-        - kind
-        - category_id
-        - subcategory_id
-        - category_confidence
-        - needs_review
-        - pending
-        - excluded_from_budget
-        - plaid_category
-        - raw_provider_payload
-        - created_at
-        - updated_at
-      set:
-        user_id: X-Hasura-User-Id
+# Bank rows are written only by the Plaid sync function (admin role). The app
+# may change a row's category and review state, and nothing else. It never
+# inserts or deletes these rows.
 update_permissions:
   - role: user
     permission:
       columns:
-        - account_id
-        - provider_transaction_id
-        - date
-        - merchant_name
-        - normalized_merchant
-        - original_description
-        - amount
-        - kind
         - category_id
         - subcategory_id
         - category_confidence
         - needs_review
-        - pending
-        - excluded_from_budget
-        - plaid_category
-        - raw_provider_payload
         - updated_at
       filter:
         user_id:
           _eq: X-Hasura-User-Id
-      check: null
-delete_permissions:
-  - role: user
-    permission:
-      filter:
-        user_id:
-          _eq: X-Hasura-User-Id
-object_relationships:
-  - name: category
-    using:
-      foreign_key_constraint_on: category_id
-  - name: subcategory
-    using:
-      foreign_key_constraint_on: subcategory_id
-  - name: account
-    using:
-      foreign_key_constraint_on: account_id
+      check:
+        _and:
+          - user_id:
+              _eq: X-Hasura-User-Id
+          - _or:
+              - category_id:
+                  _is_null: true
+              - category:
+                  user_id:
+                    _eq: X-Hasura-User-Id
+          - _or:
+              - subcategory_id:
+                  _is_null: true
+              - subcategory:
+                  user_id:
+                    _eq: X-Hasura-User-Id

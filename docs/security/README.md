@@ -14,9 +14,12 @@ approval, incident response, offboarding) is written as a solo-operator procedur
 note on what changes once the team grows. Where a control doesn't exist yet, the policy
 says so explicitly rather than describing it as already in place.
 
-Policies are reviewed whenever the architecture changes materially (e.g., moving from
-`mock` to `supabase` as the default data source, adding a new vendor, or bringing on a
-second person) and at minimum annually. Last full review: 2026-07-05.
+Policies are reviewed whenever the architecture changes materially (e.g., a backend
+change, a new default data source, adding a new vendor, or bringing on a second person)
+and at minimum annually. Last full review: 2026-07-05. Updated 2026-12-13 for the move
+from Supabase to Nhost (November 2026) and the new Anthropic AI vendor. The PDF copies in
+`pdf/` are from the July review and do not show these changes.
+TODO(owner): rebuild the PDFs from these Markdown files before you send them to Plaid.
 
 > **Attesting to Plaid's remediation program?** Start with
 > [Plaid Remediation — Attestation Readiness](plaid-remediation-attestations-2027.md),
@@ -27,7 +30,7 @@ second person) and at minimum annually. Last full review: 2026-07-05.
 1. [Information Security Policy](information-security-policy.md) — the umbrella policy; scope, ownership, and how the rest of this set fits together.
 2. [Access Control Policy](access-control-policy.md) — who/what can reach production systems and user data, and how that's enforced.
 3. [Zero Trust Access Architecture](zero-trust-architecture.md) — how never-trust/always-verify is applied across consumer and operator access.
-4. [Password & MFA Policy](password-mfa-policy.md) — end-user auth (delegated to Apple/Google via Supabase) and operator/admin account requirements.
+4. [Password & MFA Policy](password-mfa-policy.md) — end-user auth (delegated to Apple/Google via Nhost Auth) and operator/admin account requirements.
 5. [Data Classification & Handling](data-classification-handling.md) — what data Penny Pilot holds, its sensitivity tier, and handling rules per tier.
 6. [Data Retention & Deletion](data-retention-deletion.md) — how long each kind of data is kept, how it's deleted, and deletion SLAs.
 7. [Encryption Standards](encryption-standards.md) — encryption in transit, at rest, and on-device, including how Plaid access tokens are protected.
@@ -43,15 +46,23 @@ second person) and at minimum annually. Last full review: 2026-07-05.
 
 ## Current architecture, for grounding
 
-- **Client:** Expo/React Native app (`src/`), two data-source modes selected by
-  `EXPO_PUBLIC_DATA_SOURCE`: `mock` (local prototype data, no backend calls) and `supabase`
-  (real backend). Mock is the default while the app is in active development.
-- **Backend:** Supabase (Postgres + Auth + Edge Functions). Every user-owned table has Row
-  Level Security scoped to `auth.uid()` (`supabase/migrations/0001_initial_schema.sql`).
-- **Bank data:** Plaid, accessed only from Supabase Edge Functions
-  (`supabase/functions/plaid-*`). The mobile app never sees a Plaid secret or a raw Plaid
-  access token — only Supabase-issued, user-scoped responses.
-- **Identity:** Supabase Auth, with Apple and Google as the only sign-in providers
-  (`docs/auth-provider-setup.md`). Penny Pilot does not implement its own password store.
+- **Client:** Expo/React Native app (`src/`) for iOS, Android, and web
+  (`penny-pilot.net`, on Vercel). Two data-source modes are selected by
+  `EXPO_PUBLIC_DATA_SOURCE`: `mock` (local demo data, no backend calls) and `nhost` (real
+  backend). Mock is the default for local work. EAS development, preview, and production
+  builds set `nhost` in `eas.json`, and `scripts/check-build-env.js` stops a release build
+  that would run on demo data.
+- **Backend:** Nhost (Postgres, Hasura GraphQL, Nhost Auth, Nhost Functions), deployed from
+  `main` by the Nhost GitHub integration. Hasura permissions for the `user` role scope every
+  user-owned table to `user_id = X-Hasura-User-Id`
+  (`nhost/metadata/databases/default/tables/`). The schema is in `nhost/migrations/`.
+- **Bank data:** Plaid, accessed only from Nhost Functions (`functions/plaid-*.ts`). The
+  mobile app never sees a Plaid secret or a raw Plaid access token — only user-scoped
+  responses from Functions.
+- **AI category guesses:** the `categorize-merchants` Nhost Function sends merchant names,
+  rounded amounts, and the user's category list to Anthropic's API. It sends no dates,
+  account details, names, or email addresses. The Anthropic API key is a Nhost secret.
+- **Identity:** Nhost Auth, with Apple and Google as the only sign-in providers in the app
+  (`nhost/nhost.toml`, `docs/nhost-setup.md`). The app asks for no password.
 - **Manual/local data path:** users can skip bank linking entirely and import a CSV/XLS
   export from their bank, parsed on-device (`src/services/csv-import.ts`).

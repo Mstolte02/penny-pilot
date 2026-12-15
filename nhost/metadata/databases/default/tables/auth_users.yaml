@@ -165,4 +165,6 @@ select_permissions:
         - display_name
         - email
         - avatar_url
-      filter: {}
+      filter:
+        id:
+          _eq: X-Hasura-User-Id

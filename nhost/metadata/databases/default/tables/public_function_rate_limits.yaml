@@ -1,0 +1,4 @@
+table:
+  name: function_rate_limits
+  schema: public
+# No role permissions: only Functions (admin secret) read and write this table.

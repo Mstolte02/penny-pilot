@@ -1,4 +1,9 @@
-import { buildBankTransactions, type BankFeedRow } from '@/services/bank-feed';
+import {
+  bankRowNeedsReview,
+  buildBankTransactions,
+  orphanedUserEdits,
+  type BankFeedRow,
+} from '@/services/bank-feed';
 import type { PlanLine, StoredTransaction } from '@/services/finance-store';
 
 const groceries: PlanLine = {
@@ -39,7 +44,8 @@ describe('bank feed mapping', () => {
       moneyOut: 42.5,
       moneyIn: 0,
       categorySource: 'plaid',
-      needsReview: true,
+      // High-confidence Plaid categories are filed without review (commit dee779f).
+      needsReview: false,
     });
   });
 
@@ -63,7 +69,7 @@ describe('bank feed mapping', () => {
     expect(transaction.moneyOut).toBe(-10);
     expect(transaction.moneyIn).toBe(0);
     expect(transaction.category).toBe('Food');
-    expect(transaction.needsReview).toBe(true);
+    expect(transaction.needsReview).toBe(false);
   });
 
   test('an account transfer is not spending', () => {
@@ -138,6 +144,12 @@ describe('bank feed mapping', () => {
     expect(transaction.category).toBe('Food and dining');
     expect(transaction.subcategory).toBe('Groceries');
     expect(transaction.categorySource).toBe('plaid');
+    expect(transaction.needsReview).toBe(false);
+  });
+
+  test('a less sure Plaid category still waits for review', () => {
+    const [transaction] = buildBankTransactions([row({ id: 'g3', pfcConfidence: 'MEDIUM' })], [], [], () => null);
+    expect(transaction.categorySource).toBe('plaid');
     expect(transaction.needsReview).toBe(true);
   });
 
@@ -194,5 +206,152 @@ describe('bank feed mapping', () => {
     );
     expect(transaction.categorySource).toBe('history');
     expect(transaction.needsReview).toBe(false);
+  });
+});
+
+describe('phone review radar', () => {
+  test('only unsure guesses wait for the person', () => {
+    expect(bankRowNeedsReview('expense', 'plaid')).toBe(true);
+    expect(bankRowNeedsReview('expense', 'plaid', 'MEDIUM')).toBe(true);
+    expect(bankRowNeedsReview('expense', 'plaid', 'HIGH')).toBe(false);
+    expect(bankRowNeedsReview('expense', 'plaid', 'VERY_HIGH')).toBe(false);
+    expect(bankRowNeedsReview('expense', 'rules', 'VERY_HIGH')).toBe(true);
+    expect(bankRowNeedsReview('expense', 'rules')).toBe(true);
+    expect(bankRowNeedsReview('expense', 'none')).toBe(true);
+    expect(bankRowNeedsReview('expense', 'user')).toBe(false);
+    expect(bankRowNeedsReview('expense', 'history')).toBe(false);
+    expect(bankRowNeedsReview('expense', 'server')).toBe(false);
+    expect(bankRowNeedsReview('transfer', 'plaid')).toBe(false);
+    expect(bankRowNeedsReview('income', 'plaid')).toBe(false);
+  });
+});
+
+describe('money back from a person', () => {
+  test('a Venmo or Zelle payment in is not income; it waits as a possible repayment', () => {
+    const [transaction] = buildBankTransactions(
+      [
+        row({
+          id: 'z1',
+          merchantName: 'Zelle from Sam',
+          amount: 25,
+          kind: 'income',
+          pfcPrimary: 'TRANSFER_IN',
+          pfcDetailed: 'TRANSFER_IN_OTHER_TRANSFER_IN',
+        }),
+      ],
+      [],
+      [groceries],
+      () => ({ category: 'Food', subcategory: 'Groceries' })
+    );
+    expect(transaction.type).not.toBe('income');
+    expect(transaction.moneyIn).toBe(0);
+    expect(transaction.category).toBe('Uncategorized');
+    expect(transaction.categorySource).toBe('none');
+    expect(transaction.needsReview).toBe(true);
+  });
+
+  test('a paycheck is still income', () => {
+    const [transaction] = buildBankTransactions(
+      [row({ id: 'i1', amount: 900, kind: 'income', pfcPrimary: 'INCOME', pfcDetailed: 'INCOME_WAGES' })],
+      [],
+      [],
+      () => null
+    );
+    expect(transaction.type).toBe('income');
+    expect(transaction.moneyIn).toBe(900);
+  });
+});
+
+describe('edits follow the charge', () => {
+  const edited = (patch: Partial<StoredTransaction> & Record<string, unknown>): StoredTransaction =>
+    ({
+      id: 'bank-old',
+      date: '2026-06-02',
+      item: 'Kroger',
+      moneyIn: 0,
+      moneyOut: 42.5,
+      amount: -42.5,
+      category: 'Fun',
+      subcategory: 'Treats',
+      type: 'expense',
+      source: 'bank',
+      categorySource: 'user',
+      ...patch,
+    }) as StoredTransaction;
+
+  test('rows saved by server id keep their edit and gain the stable keys', () => {
+    const [transaction] = buildBankTransactions(
+      [row({ id: 'old', providerTransactionId: 'plaid-1', accountMask: '1234' })],
+      [edited({})],
+      [groceries],
+      () => null
+    );
+    expect(transaction).toMatchObject({ category: 'Fun', categorySource: 'user', providerTransactionId: 'plaid-1', accountMask: '1234' });
+  });
+
+  test('a pending charge that posts under a new id keeps the edit', () => {
+    const [transaction] = buildBankTransactions(
+      [row({ id: 'new-uuid', providerTransactionId: 'posted-1', pendingTransactionId: 'pending-1', amount: 45 })],
+      [edited({ providerTransactionId: 'pending-1', pending: true })],
+      [groceries],
+      () => null
+    );
+    expect(transaction.id).toBe('bank-new-uuid');
+    expect(transaction.category).toBe('Fun');
+    expect(transaction.categorySource).toBe('user');
+  });
+
+  test('a pending row still in the feed keeps its own edit before the posted row borrows it', () => {
+    const result = buildBankTransactions(
+      [
+        row({ id: 'posted', providerTransactionId: 'posted-1', pendingTransactionId: 'pending-1' }),
+        row({ id: 'old', providerTransactionId: 'pending-1', pending: true }),
+      ],
+      [edited({ providerTransactionId: 'pending-1' })],
+      [groceries],
+      () => null
+    );
+    expect(result.find((t) => t.id === 'bank-old')?.categorySource).toBe('user');
+    expect(result.find((t) => t.id === 'bank-posted')?.categorySource).not.toBe('user');
+  });
+
+  test('after the bank is linked again, mask + date + amount + merchant find the edit', () => {
+    const [transaction] = buildBankTransactions(
+      [row({ id: 'relinked', providerTransactionId: 'other-item-id', accountMask: '1234' })],
+      [edited({ providerTransactionId: 'plaid-1', accountMask: '1234' })],
+      [groceries],
+      () => null
+    );
+    expect(transaction.categorySource).toBe('user');
+    expect(transaction.category).toBe('Fun');
+  });
+
+  test('two identical charges after a re-link are not guessed', () => {
+    const result = buildBankTransactions(
+      [
+        row({ id: 'r1', providerTransactionId: 'x1', accountMask: '1234' }),
+        row({ id: 'r2', providerTransactionId: 'x2', accountMask: '1234' }),
+      ],
+      [edited({ providerTransactionId: 'plaid-1', accountMask: '1234' })],
+      [groceries],
+      () => null
+    );
+    expect(result.every((t) => t.categorySource !== 'user')).toBe(true);
+  });
+
+  test('a different account mask does not match', () => {
+    const [transaction] = buildBankTransactions(
+      [row({ id: 'relinked', providerTransactionId: 'x', accountMask: '9999' })],
+      [edited({ providerTransactionId: 'plaid-1', accountMask: '1234' })],
+      [groceries],
+      () => null
+    );
+    expect(transaction.categorySource).not.toBe('user');
+  });
+
+  test('edits whose rows left the feed are handed back for safekeeping', () => {
+    const built = buildBankTransactions([row({ id: 'g1' })], [], [groceries], () => null);
+    const kept = orphanedUserEdits([edited({}), edited({ id: 'bank-g1' })], built);
+    expect(kept.map((t) => t.id)).toEqual(['bank-old']);
   });
 });

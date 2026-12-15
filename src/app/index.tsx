@@ -11,24 +11,12 @@ import { Radius, Spacing } from '@/constants/theme';
 import { notificationTemplates, SETUP_COMPLETE_KEY } from '@/constants/penny-voice';
 import { NOTIFICATION_ASKED_KEY } from '@/domain/reminders';
 import { billsForMonth, formatBillDue, listUpcomingBills, nextUpcomingBill } from '@/domain/lifetime-utility';
-import {
-  SET_ASIDE_OFF_KEY,
-  mergeSetAsides,
-  monthlySetAsideTotal,
-  plannedSetAsides,
-  yearlyFromCharges,
-  yearlyFromStreams,
-} from '@/domain/set-aside';
-import {
-  daysInMonthOf,
-  formatMoney,
-  monthlyIncome,
-  monthlySpend,
-  safeToSpendToday,
-} from '@/domain/mobile-finance';
+import { SET_ASIDE_OFF_KEY } from '@/domain/set-aside';
+import { daysInMonthOf, formatMoney } from '@/domain/mobile-finance';
 import { pennyInsights } from '@/domain/penny-insights';
 import { useTheme } from '@/hooks/use-theme';
-import { planFromLines, useFinance } from '@/services/finance-store';
+import { useFinance } from '@/services/finance-store';
+import { computeSafeToSpend } from '@/services/safe-to-spend';
 import { requestReminderPermission, scheduleCurrentReminders } from '@/services/local-reminders';
 
 /** Panels stay dark navy in light and dark mode, so their light text always reads. */
@@ -112,13 +100,16 @@ export default function TodayScreen() {
 
   const view = useMemo(() => {
     const now = new Date();
-    const setAsides = mergeSetAsides(
-      yearlyFromStreams(recurringStreams),
-      yearlyFromCharges(transactions, now),
-      plannedSetAsides(plannedExpenses, now)
-    );
-    const setAsideMonthly = monthlySetAsideTotal(setAsides, new Set(setAsideOff));
-    const safe = safeToSpendToday(planFromLines(planLines), transactions, now, setAsideMonthly);
+    const numbers = computeSafeToSpend({
+      planLines,
+      transactions,
+      recurringStreams,
+      plannedExpenses,
+      setAsideOff,
+      expectedMonthlyIncome: lifeProfile.monthlyTakeHome,
+      now,
+    });
+    const { safe, setAsides, setAsideMonthly } = numbers;
     const monthName = now.toLocaleDateString('en-US', { month: 'long' });
     const dayOfMonth = Math.min(daysInMonthOf(safe.month) || 30, Math.max(1, now.getDate()));
     const bills = listUpcomingBills(dayOfMonth, planLines, transactions);
@@ -127,17 +118,14 @@ export default function TodayScreen() {
       'en-US',
       { month: 'short' }
     );
-    const incomeMap = monthlyIncome(transactions);
-    const spent = monthlySpend(transactions).find((row) => row.month === safe.month)?.total ?? 0;
-    const income = incomeMap[safe.month] || lifeProfile.monthlyTakeHome || 0;
     return {
       safe,
       monthName,
       nextBill,
       nextBillDue: nextBill ? formatBillDue(nextBill, nextBillMonth) : '',
-      income,
-      spent,
-      left: income - spent,
+      income: numbers.income,
+      spent: numbers.spent,
+      left: numbers.left,
       unsure: unsureCount(transactions, resolvedReviewIds),
       note: gentleNote(transactions, now),
       setAsides,
@@ -277,7 +265,7 @@ export default function TodayScreen() {
           <ThemedText type="small" style={styles.heroNote}>
             {overBy > 0
               ? `Over by ${formatMoney(overBy)} this month`
-              : `${formatMoney(Math.max(0, view.safe.remaining))} left for ${view.safe.daysLeft} ${view.safe.daysLeft === 1 ? 'day' : 'days'} · bills already counted`}
+              : `${formatMoney(Math.max(0, view.safe.remaining))} left for ${view.safe.daysLeft} ${view.safe.daysLeft === 1 ? 'day' : 'days'} · ${view.safe.prorated ? 'counted from today' : 'bills already counted'}`}
           </ThemedText>
           <View style={styles.heroActions}>
             <Pressable

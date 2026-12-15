@@ -54,6 +54,7 @@ In **Settings → Secrets**, set:
 | `PLAID_ANDROID_PACKAGE_NAME` | `com.pennypilot.finance` |
 | `PLAID_TOKEN_ENCRYPTION_KEY` | `openssl rand -base64 32` |
 | `PLAID_WEBHOOK_URL` | `https://<subdomain>.functions.us-east-1.nhost.run/v1/plaid-webhook` |
+| `ANTHROPIC_API_KEY` | Anthropic API key for `categorize-merchants`. Server-side only. Never put it in the Expo app. |
 
 Create `PLAID_WEBHOOK_URL` before the deploy that adds it to `nhost.toml`. Nhost renders that file with the secret, and a missing secret fails the functions deploy. The value is the function URL below, with this project's subdomain.
 
@@ -123,6 +124,9 @@ Functions deploy with the Git integration. Endpoints:
 - `https://<subdomain>.functions.us-east-1.nhost.run/v1/plaid-webhook`
 - `https://<subdomain>.functions.us-east-1.nhost.run/v1/plaid-remove-item`
 - `https://<subdomain>.functions.us-east-1.nhost.run/v1/delete-account`
+- `https://<subdomain>.functions.us-east-1.nhost.run/v1/categorize-merchants`
+
+`categorize-merchants` answers 503 ("AI sorting is not set up yet") until `ANTHROPIC_API_KEY` is set.
 
 `plaid-webhook` is called by Plaid, not by the app. It checks the `Plaid-Verification` signature, then continues `/transactions/sync` for that Item. New links send the webhook URL on the link token. The next sync also calls `/item/webhook/update` so a bank that is already connected starts receiving `SYNC_UPDATES_AVAILABLE` without a new link. Plaid only accepts an https URL.
 
@@ -130,7 +134,7 @@ In the Plaid dashboard, open the API keys / webhook settings for the same enviro
 
 `days_requested` is 730 (24 months) and is sent only when an Item is created. A bank linked earlier keeps the shorter window from that link. Sync now backfills whatever Plaid already prepared for the original window. To ask for 24 months, disconnect that bank and connect it again. Update mode (Reconnect) does not change the window.
 
-Confirm on **Deployments** that the Functions service succeeded. The phone calls them with the user access token. They use the admin secret only on the server to read Plaid ciphertext.
+Confirm on **Deployments** that the Functions service succeeded. The phone calls them with the user access token. They use the admin secret only on the server, to read and write Plaid Items, accounts, and synced transactions.
 
 ## What Nhost does not mirror from Supabase
 

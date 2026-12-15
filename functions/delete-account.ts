@@ -2,31 +2,33 @@ import type { Request, Response } from 'express';
 
 import { adminGraphql } from './_shared/graphql';
 import { fail, guardRequest, HttpError, json, requireUser } from './_shared/http';
-import { removePlaidItem } from './_shared/plaid';
+import { disconnectAllItems, type StoredItem } from './_shared/disconnect';
 
+/**
+ * Closes every bank link at Plaid, then deletes the account. Safe to run again:
+ * each bank's row is deleted as soon as Plaid confirms it is closed, and a bank
+ * Plaid no longer knows counts as closed. The account is deleted only when no
+ * bank is left open, so nothing keeps billing after the person is gone.
+ */
 export default async function deleteAccount(req: Request, res: Response) {
   if (guardRequest(req, res)) return;
   try {
     const user = requireUser(req);
-    const items = await adminGraphql<{
-      plaid_items: { access_token_ciphertext: string; institution_name: string | null }[];
-    }>(
+    const items = await adminGraphql<{ plaid_items: StoredItem[] }>(
       `query Items($userId: uuid!) {
-        plaid_items(where: {user_id: {_eq: $userId}}) { access_token_ciphertext institution_name }
+        plaid_items(where: {user_id: {_eq: $userId}}) { id access_token_ciphertext institution_name }
       }`,
       { userId: user.id }
     );
-    for (const item of items.plaid_items) {
-      try {
-        await removePlaidItem(item.access_token_ciphertext);
-      } catch (error) {
-        console.error('Plaid item revoke failed during account deletion', error);
-        throw new HttpError(
-          500,
-          `Could not disconnect ${item.institution_name ?? 'one of your banks'} just now, so nothing was deleted. Try again in a minute.`,
-          true
-        );
-      }
+    const result = await disconnectAllItems(user.id, items.plaid_items);
+    if (result.failed.length > 0) {
+      const closed =
+        result.removed.length > 0 ? `Disconnected ${result.removed.join(', ')}. ` : '';
+      throw new HttpError(
+        502,
+        `${closed}Could not disconnect ${result.failed.join(', ')} just now, so your account is still here. Try again in a minute.`,
+        true
+      );
     }
 
     const deleted = await adminGraphql<{ deleteUser: { id: string } | null }>(

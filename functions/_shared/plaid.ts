@@ -13,8 +13,15 @@ type PlaidEnv = keyof typeof plaidBaseUrls;
  */
 export const PENDING_REMOVAL_CURSOR = 'pending-removal';
 
-/** Stop paging before the Starter plan's 10 second function limit kills the request. */
-export const PAGE_TIME_BUDGET_MS = 7000;
+/**
+ * Nhost Functions on this plan stop a request at 10 seconds (no override in nhost.toml).
+ * Paging stops at 5 seconds so the pulled rows can still be written to the
+ * database before the limit.
+ */
+export const PAGE_TIME_BUDGET_MS = 5000;
+
+/** Rows per /transactions/sync page. 500 is Plaid's maximum; fewer pages fit the time limit. */
+export const SYNC_PAGE_SIZE = 500;
 
 /**
  * Longest history Plaid will attach to a new Item (`transactions.days_requested`).
@@ -69,7 +76,18 @@ export const RELOGIN_ERROR_CODES = new Set([
   'INVALID_UPDATED_USERNAME',
 ]);
 
+/** Plaid no longer knows this Item. Removing it again is a no-op; syncing it cannot work. */
 export const ITEM_GONE_ERROR_CODES = new Set(['ITEM_NOT_FOUND', 'INVALID_ACCESS_TOKEN']);
+
+export function plaidErrorCode(error: unknown): string | null {
+  return error instanceof PlaidError ? error.code : null;
+}
+
+/** True when Plaid says the Item is already gone. */
+export function isItemGone(error: unknown) {
+  const code = plaidErrorCode(error);
+  return code !== null && ITEM_GONE_ERROR_CODES.has(code);
+}
 
 function getPlaidCredentials() {
   const clientId = process.env.PLAID_CLIENT_ID;

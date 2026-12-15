@@ -1,6 +1,16 @@
 # Penny Pilot
 
-Penny Pilot is a friendly personal finance app prototype built with Expo, in a warm penny-copper palette with light and dark modes (see `docs/design-system.md`). The app is 4 tabs + a center action: **Overview** (safe-to-spend + month-pace gauge), **Transactions** (quizlet-style review + subscriptions), **Can I afford this?** (center button), **Plan** (budget envelopes + goal destinations), and **Logbook** (drillable reports + net worth). Setup runs as Penny the Wizard before handing off to the everyday app; settings live behind Penny's avatar. Includes mock service boundaries, mascot assets, and an Nhost (Postgres + Hasura + Auth + Functions) backend.
+Penny Pilot is a personal finance app built with Expo. It has light and dark modes (see `docs/design-system.md`).
+
+The tab bar has 3 tabs:
+
+- **Today**: what you can spend today and how the month is going.
+- **Month**: the month's plan, by category.
+- **Bills**: bills, subscriptions, and transactions to review.
+
+The menu button opens the **flight bag**. The flight bag opens the **Hangar** tools (retirement, debt payoff, goals, budget styles, net worth, extra dollar, shared budget), "Can I afford it?", and Settings. Settings is also behind the gear icon. A setup wizard runs before the first use.
+
+The app has mock services for local work and an Nhost backend (Postgres, Hasura GraphQL, Nhost Auth, and Nhost Functions).
 
 ## Get started
 
@@ -28,10 +38,12 @@ Penny Pilot is a friendly personal finance app prototype built with Expo, in a w
 
 The app uses a switchable service registry in `src/services/index.ts`.
 
-- `mock`: uses in-app prototype data and mock services.
-- `nhost`: uses the Nhost GraphQL API, Auth, and Functions.
+- `mock`: uses demo data and mock services. The app makes no backend calls. This is the default when `EXPO_PUBLIC_DATA_SOURCE` is not `nhost`.
+- `nhost`: uses the Nhost GraphQL API, Nhost Auth, and Nhost Functions.
 
-To switch to Nhost mode:
+EAS development, preview, and production builds set `EXPO_PUBLIC_DATA_SOURCE=nhost` in `eas.json`. `scripts/check-build-env.js` stops those builds, and a Vercel production build, when a Nhost value is missing. This prevents a release build that runs on demo data.
+
+To switch to Nhost mode on your computer, set these in `.env`:
 
 ```bash
 EXPO_PUBLIC_DATA_SOURCE=nhost
@@ -39,16 +51,16 @@ EXPO_PUBLIC_NHOST_SUBDOMAIN=your-subdomain
 EXPO_PUBLIC_NHOST_REGION=us-east-1
 ```
 
-Plaid secrets and the Hasura admin secret stay in Nhost, never in the Expo app.
+Plaid secrets, the Plaid token encryption key, the Anthropic API key, and the Hasura admin secret stay in Nhost. They are never in the Expo app.
 
 ## Transaction Setup
 
-Penny Pilot supports two intended transaction paths:
+Penny Pilot has two transaction paths:
 
-- Bank sync: connect an account through Plaid for automatic transaction updates.
-- Private bank export: download CSV/XLS/XLSX transactions from a bank or credit card website and import them without linking a live account.
+- Bank sync: connect an account through Plaid. Nhost Functions get new transactions from Plaid.
+- Private bank export: download a CSV, XLS, or XLSX file from a bank or credit card website, and import it. This path does not link an account.
 
-Both paths should feed the same review queue so users can approve or correct Penny's category guesses.
+Both paths feed the same review queue. The user approves or corrects each category guess. For merchants that rules cannot sort, the `categorize-merchants` function can ask an AI model for a guess.
 
 ## Useful Files
 
@@ -59,19 +71,22 @@ Both paths should feed the same review queue so users can approve or correct Pen
 - Mock services: `src/services/mock-finance-service.ts`
 - Nhost services: `src/services/nhost-services.ts`
 - Nhost schema and Hasura permissions: `nhost/migrations` and `nhost/metadata`
+- Nhost Functions (Plaid, account deletion, AI sorting): `functions/`
 - Nhost setup checklist: `docs/nhost-setup.md`
+- Security policies: `docs/security/`
 
 ## Checks
 
 ```bash
-npm run lint
+npm test
 npx tsc --noEmit
+npm run lint
 ```
 
 ## Near-Term Build Path
 
 1. Create the Nhost Starter project and apply `nhost/` (see `docs/nhost-setup.md`).
 2. Configure Apple and Google in Nhost Auth.
-3. Set the Plaid secrets and connect the GitHub repo so Functions deploy.
+3. Set the Plaid and Anthropic secrets. Connect the GitHub repo so Nhost deploys `main`.
 4. Put the Nhost public env vars on Vercel Production and on the EAS development, preview, and production environments. `EXPO_PUBLIC_DATA_SOURCE` is already in `eas.json`. The subdomain and region stay in EAS, not in git.
 5. Add an Expo development build for native Plaid Link.

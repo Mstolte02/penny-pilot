@@ -103,6 +103,90 @@ describe('suggested budget', () => {
     );
   });
 
+  test('a credit-card autopay stream is not drafted as a debt bill', () => {
+    const draft = suggestBudget(
+      [expense('2026-01-04', 'Kroger', 300, 'Food and dining', 'Groceries')],
+      [
+        {
+          direction: 'outflow',
+          merchant: 'Chase Credit Crd Autopay',
+          frequency: 'MONTHLY',
+          averageAmount: 1500,
+          pfcPrimary: 'LOAN_PAYMENTS',
+          pfcDetailed: 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT',
+          isActive: true,
+        },
+      ],
+      now
+    );
+    expect(draft.lines.some((line) => line.section === 'Debt')).toBe(false);
+  });
+
+  test('a grocery store every month keeps Groceries flexible', () => {
+    const draft = suggestBudget(
+      [
+        expense('2026-01-12', 'Kroger', 700, 'Food and dining', 'Groceries'),
+        expense('2026-02-12', 'Kroger', 650, 'Food and dining', 'Groceries'),
+        expense('2026-03-12', 'Kroger', 680, 'Food and dining', 'Groceries'),
+      ],
+      [],
+      now
+    );
+    expect(draft.lines).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: 'Groceries', type: 'flexible' })])
+    );
+  });
+
+  test('one repeating charge does not make a mostly one-off line fixed', () => {
+    const draft = suggestBudget(
+      [
+        expense('2026-01-03', 'Gym', 30, 'Health', 'Fitness'),
+        expense('2026-02-03', 'Gym', 30, 'Health', 'Fitness'),
+        expense('2026-03-03', 'Gym', 30, 'Health', 'Fitness'),
+        expense('2026-01-20', 'Bike shop', 400, 'Health', 'Fitness'),
+        expense('2026-03-18', 'Race entry', 200, 'Health', 'Fitness'),
+      ],
+      [],
+      now
+    );
+    expect(draft.lines).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: 'Fitness', type: 'flexible', amount: 230 })])
+    );
+  });
+
+  test('part of a month is scaled to a whole month, not read as one', () => {
+    const draft = suggestBudget(
+      [
+        expense('2026-04-02', 'Kroger', 100, 'Food and dining', 'Groceries'),
+        expense('2026-04-08', 'Kroger', 100, 'Food and dining', 'Groceries'),
+      ],
+      [],
+      new Date(2026, 3, 10)
+    );
+    // $200 in the first 10 of 30 days is about $600 a month.
+    expect(draft.lines).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: 'Groceries', amount: 600 })])
+    );
+  });
+
+  test('a yearly renewal is left out of the monthly lines', () => {
+    const draft = suggestBudget(
+      [
+        expense('2025-02-01', 'Target', 100, 'Shopping', 'Household'),
+        expense('2025-02-14', 'Amazon Prime', 139, 'Shopping', 'Household'),
+        expense('2026-01-10', 'Target', 100, 'Shopping', 'Household'),
+        expense('2026-02-14', 'Amazon Prime', 139, 'Shopping', 'Household'),
+        expense('2026-02-10', 'Target', 100, 'Shopping', 'Household'),
+        expense('2026-03-10', 'Target', 100, 'Shopping', 'Household'),
+      ],
+      [],
+      now
+    );
+    expect(draft.lines).toEqual(
+      expect.arrayContaining([expect.objectContaining({ name: 'Household', amount: 100 })])
+    );
+  });
+
   test('reads streams stored as { fetchedAt, streams }', () => {
     expect(
       readRecurringStreams({

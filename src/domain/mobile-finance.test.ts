@@ -36,13 +36,13 @@ const plan: BudgetPlan = {
     },
     {
       title: 'Food',
-      lines: [{ name: 'Groceries', type: 'variable', match: [['Food', 'Groceries']] }],
+      lines: [{ name: 'Groceries', type: 'variable', monthly: 100, match: [['Food', 'Groceries']] }],
     },
   ],
 };
 
 describe('safe to spend', () => {
-  test('uses full prior months and ignores fixed bills', () => {
+  test('uses the plan amount and ignores fixed bills', () => {
     const transactions = [
       expense('2026-01-02', 100, 'Food', 'Groceries'),
       expense('2026-02-02', 100, 'Food', 'Groceries'),
@@ -94,8 +94,68 @@ describe('safe to spend', () => {
     const safe = safeToSpendToday(emptyPlan, [], new Date(2026, 5, 15));
     expect(safe.flexBudget).toBe(600);
     expect(safe.flexSpent).toBe(0);
-    expect(safe.remaining).toBe(600);
-    expect(safe.perDay).toBeGreaterThan(0);
+    // Nothing known about June 1-14, so only the 16 days left get their share.
+    expect(safe.prorated).toBe(true);
+    expect(safe.remaining).toBeCloseTo(600 * (16 / 30));
+    expect(safe.perDay).toBeCloseTo(20);
+  });
+
+  test('the plan amount wins over a higher spending history', () => {
+    const twoLines: BudgetPlan = {
+      income: [],
+      sections: [
+        {
+          title: 'Food',
+          lines: [
+            { name: 'Groceries', type: 'variable', monthly: 400, match: [['Food', 'Groceries']] },
+            { name: 'Vacation', type: 'variable', monthly: 300, match: [['Travel', 'Vacation']] },
+          ],
+        },
+      ],
+    };
+    const transactions = [
+      expense('2026-04-02', 600, 'Food', 'Groceries'),
+      expense('2026-05-02', 600, 'Food', 'Groceries'),
+      expense('2026-06-02', 50, 'Food', 'Groceries'),
+    ];
+    const safe = safeToSpendToday(twoLines, transactions, new Date(2026, 5, 15));
+    expect(safe.flexBudget).toBe(700);
+    expect(safe.prorated).toBe(false);
+    expect(safe.remaining).toBe(650);
+  });
+
+  test('a new link with only this month is not $0', () => {
+    const transactions = [
+      expense('2026-12-03', 100, 'Food', 'Groceries'),
+      expense('2026-12-10', 50, 'Food', 'Groceries'),
+    ];
+    const safe = safeToSpendToday(plan, transactions, new Date(2026, 11, 13));
+    expect(safe.flexBudget).toBe(100);
+    expect(safe.flexSpent).toBe(150);
+    expect(safe.remaining).toBe(-50);
+  });
+
+  test('charges still waiting for a category count as flexible spend', () => {
+    const transactions = [
+      expense('2026-06-02', 40, 'Food', 'Groceries'),
+      expense('2026-06-05', 25, 'Uncategorized', 'Uncategorized'),
+      expense('2026-06-06', 1500, 'Essentials', 'Rent'),
+    ];
+    const safe = safeToSpendToday(plan, transactions, new Date(2026, 5, 15));
+    expect(safe.flexSpent).toBe(65);
+  });
+
+  test('a yearly charge that has a set-aside does not also count as flexible spend', () => {
+    const transactions = [
+      { ...expense('2026-06-02', 40, 'Food', 'Groceries') },
+      { ...expense('2026-06-04', 139, 'Food', 'Groceries'), item: 'Amazon Prime' },
+    ];
+    const safe = safeToSpendToday(plan, transactions, new Date(2026, 5, 15), {
+      monthlySetAside: 11.58,
+      setAsideMerchants: ['AMAZON PRIME'],
+    });
+    expect(safe.flexSpent).toBe(40);
+    expect(safe.setAside).toBe(11.58);
   });
 });
 
@@ -108,6 +168,19 @@ describe('forecast months', () => {
       expense('2026-06-02', 10, 'Food', 'Groceries'),
     ];
     expect(forecastMonths(transactions, new Date(2026, 5, 15))).toEqual(['2026-02', '2026-03']);
+  });
+
+  test('has no full month to average when history is only this month', () => {
+    const transactions = [expense('2026-12-03', 10, 'Food', 'Groceries')];
+    expect(forecastMonths(transactions, new Date(2026, 11, 13))).toEqual([]);
+  });
+
+  test('a single late-starting first month is not a full month', () => {
+    const transactions = [
+      expense('2026-11-20', 10, 'Food', 'Groceries'),
+      expense('2026-12-03', 10, 'Food', 'Groceries'),
+    ];
+    expect(forecastMonths(transactions, new Date(2026, 11, 13))).toEqual([]);
   });
 });
 

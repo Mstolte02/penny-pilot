@@ -143,15 +143,39 @@ export type SafeToSpend = {
   daysLeft: number;
   perDay: number;
   dailyTarget: number;
+  /**
+   * True when nothing is known about this month before today (no bank rows, no logged
+   * spends). Then only the days that are left get their share of the flexible money.
+   */
+  prorated: boolean;
 };
+
+export type SafeToSpendOptions = {
+  /** Monthly slice of the yearly and planned costs that are turned on. */
+  monthlySetAside?: number;
+  /**
+   * Merchants of yearly costs that are turned on. Their charges come out of the
+   * set-aside, so they do not also count against the flexible money.
+   */
+  setAsideMerchants?: string[];
+};
+
+function spendKey(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 /**
  * "Safe to spend today" = the flexible (non-fixed) budget you have left this month,
  * spread across the days remaining. Fixed obligations (rent, insurance, loans) are
  * excluded on both sides so the daily number reflects only discretionary money.
  *
- * Anchored to the real current month/day: early in the month you see close to the full
- * daily allowance, and it draws down as real spending lands. `now` is injectable for tests.
+ * The flexible budget is the plan: the amounts on the person's flexible lines. History
+ * only drafts those amounts; it does not replace them here. Charges still waiting for a
+ * category count as flexible spend, so money out lowers the number before it is sorted.
  *
  * `monthlySetAside` is the monthly slice of yearly and planned one-time costs. It comes
  * out of the flexible money before the daily number is split, so a once-a-year bill is
@@ -162,17 +186,19 @@ export function safeToSpendToday(
   plan: BudgetPlan,
   transactions: MobileTransaction[],
   now: Date = new Date(),
-  monthlySetAside = 0
+  options: number | SafeToSpendOptions = {}
 ): SafeToSpend {
-  const budget = summarizeBudget(plan, transactions, now);
+  const settings: SafeToSpendOptions = typeof options === 'number' ? { monthlySetAside: options } : options;
   const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const today = todayLocal(now);
 
-  // Flexible = variable budget lines only. Measure actual flexible spend directly from the
-  // transactions that match those lines (fixed bills are excluded and may not all be logged).
   const variablePairs: [string, string][] = [];
+  let flexBudget = 0;
   for (const section of plan.sections) {
     for (const line of section.lines) {
       if (line.type !== 'variable') continue;
+      const amount = Number(line.monthly);
+      if (Number.isFinite(amount) && amount > 0) flexBudget += amount;
       if (line.match?.length) {
         variablePairs.push(...line.match);
       } else {
@@ -180,8 +206,13 @@ export function safeToSpendToday(
       }
     }
   }
+
+  const setAsideMerchants = new Set((settings.setAsideMerchants ?? []).map(spendKey).filter(Boolean));
   const isFlexible = (transaction: MobileTransaction) => {
     if (transaction.type !== 'expense') return false;
+    if (setAsideMerchants.size > 0 && setAsideMerchants.has(spendKey(transaction.item ?? ''))) return false;
+    // Unsorted money out counts now. Unsorted money in (a Venmo payback) waits for review.
+    if (!transaction.category || transaction.category === 'Uncategorized') return transaction.moneyOut > 0;
     const sub = transaction.subcategory ?? 'Uncategorized';
     return variablePairs.some(
       ([category, subcategory]) =>
@@ -190,16 +221,22 @@ export function safeToSpendToday(
     );
   };
 
-  const flexBudget = budget.variableTotal;
-  const flexSpent = transactions
-    .filter((transaction) => monthKey(transaction.date) === month && isFlexible(transaction))
+  const thisMonth = transactions.filter((transaction) => monthKey(transaction.date) === month);
+  const flexSpent = thisMonth
+    .filter(isFlexible)
     .reduce((sum, transaction) => sum + transaction.moneyOut, 0);
-  const setAside = Number.isFinite(monthlySetAside) ? Math.max(0, monthlySetAside) : 0;
-  const remaining = flexBudget - flexSpent - setAside;
+  const rawSetAside = Number(settings.monthlySetAside ?? 0);
+  const setAside = Number.isFinite(rawSetAside) ? Math.max(0, rawSetAside) : 0;
 
   const totalDays = daysInMonthOf(month) || 30;
   const dayOfMonth = Math.min(totalDays, Math.max(1, now.getDate()));
   const daysLeft = Math.max(1, totalDays - dayOfMonth + 1);
+
+  // With no record of the days already gone, the full month's money would be squeezed
+  // into the days that are left. Give those days only their share instead.
+  const prorated = dayOfMonth > 1 && !thisMonth.some((transaction) => transaction.date < today);
+  const share = prorated ? daysLeft / totalDays : 1;
+  const remaining = (flexBudget - setAside) * share - flexSpent;
 
   return {
     month,
@@ -210,6 +247,7 @@ export function safeToSpendToday(
     daysLeft,
     perDay: remaining / daysLeft,
     dailyTarget: totalDays > 0 ? flexBudget / totalDays : 0,
+    prorated,
   };
 }
 
@@ -218,17 +256,18 @@ export function uniqueMonths(transactions: MobileTransaction[]) {
 }
 
 /**
- * The months that are fair to average. A bank link brings about 90 days, which touches
- * four calendar months: a partial first month and the month in progress. Dividing by four
- * made every plan about 25% low. Partial months drop out while full months remain.
+ * The months that are fair to average: closed months only. The month in progress is
+ * never one of them, and a first month that starts late (a bank link brings about 90
+ * days, so it begins mid-month) drops out too. With no full month this returns [],
+ * and callers keep the amount the person set instead of a part-month figure.
+ *
+ * A first month counts as full when its first charge is in the first week, because a
+ * quiet first few days are common.
  */
 export function forecastMonths(transactions: MobileTransaction[], now: Date = new Date()) {
-  let months = uniqueMonths(transactions);
   const current = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  if (months.length > 1 && months[months.length - 1] >= current) {
-    months = months.filter((month) => month < current);
-  }
-  if (months.length > 1) {
+  let months = uniqueMonths(transactions).filter((month) => month < current);
+  if (months.length > 0) {
     const first = months[0];
     const firstDay = transactions
       .filter((transaction) => monthKey(transaction.date) === first)

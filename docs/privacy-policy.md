@@ -1,6 +1,6 @@
 # Penny Pilot Privacy Policy
 
-**Effective date:** July 5, 2026
+**Effective date:** July 5, 2026 <!-- TODO(owner): set the new date when this version is published. It adds Anthropic. -->
 **Contact:** markstolte02@gmail.com
 
 Penny Pilot is a personal finance app operated by Mark Stolte ("we," "us"). This policy
@@ -53,6 +53,13 @@ building budgets, and projecting savings. Categorization and forecasting run on 
 alone — we do not currently use anyone's data to train models or build profiles across
 users, and if that ever changes it will be disclosed here first, before it ships.
 
+When you sort transactions in batches, Penny can ask an AI model (Anthropic's Claude) to
+suggest a category for merchant names that Plaid and your own history could not place.
+Only these items go to Anthropic: the merchant names, the amounts charged by those
+merchants, your list of category names, and a few examples of how you sorted other
+merchants. Your name, email, account numbers, balances and bank details do not go to
+Anthropic. Each suggestion is only a suggestion. You approve or change it.
+
 ## Who we share data with
 
 Only the service providers required to operate the app:
@@ -61,6 +68,7 @@ Only the service providers required to operate the app:
 |---|---|---|
 | [Nhost](https://nhost.io/legal/privacy-policy) | Database, authentication, GraphQL API, and backend functions | Everything listed under "if you sign in" above |
 | [Plaid](https://plaid.com/legal/#end-user-privacy-policy) | Bank connections | Your bank credentials (directly with your bank) and the account/transaction data it provides to us |
+| [Anthropic](https://www.anthropic.com/legal/privacy) | AI category suggestions | Merchant names, their amounts, your category names, and examples of your own sorting (see above). Anthropic does not use this data to train its models under its commercial terms. <!-- TODO(owner): confirm Anthropic's current retention period and no-training terms before publishing. --> |
 | Apple / Google | Sign-in | Your identity claims (email, name) when you choose them as your sign-in provider |
 
 We may also disclose data if legally required to (for example, a valid subpoena). We have
@@ -74,13 +82,15 @@ the California Consumer Privacy Act (CCPA).
 - **On-device data:** under your control. "Erase and start fresh" in settings deletes all
   locally stored data immediately; so does deleting the app.
 - **Synced data:** kept as long as your account exists. To delete your account and all
-  synced data, email markstolte02@gmail.com from the address associated with your account
-  — deletion removes your profile and every dependent record (transactions, accounts,
-  budgets, goals, bank connections), and we instruct Plaid to revoke any active bank
-  connection. We aim to complete deletion requests within 30 days.
-- **Bank connections:** to disconnect a bank without deleting your account, email us at
-  the address above, or use [Plaid Portal](https://my.plaid.com) — Plaid's own tool that
-  lets you view and revoke any app's connection to your bank directly.
+  synced data, open Settings in the app and use **Delete Account**. Deletion removes your
+  profile and every dependent record (transactions, accounts, budgets, goals, bank
+  connections), and the app tells Plaid to remove each bank connection. If you cannot use
+  the app, email markstolte02@gmail.com from the address associated with your account. We
+  aim to complete emailed requests within 30 days.
+- **Bank connections:** to disconnect a bank without deleting your account, use
+  **Disconnect** on the bank in the app, email us at the address above, or use
+  [Plaid Portal](https://my.plaid.com) — Plaid's own tool that lets you view and revoke any
+  app's connection to your bank directly.
 
 ## Security
 

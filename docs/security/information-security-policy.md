@@ -1,8 +1,8 @@
 # Information Security Policy
 
 **Owner:** Mark Stolte, Founder — markstolte02@gmail.com
-**Applies to:** Penny Pilot (mobile app, Supabase backend, Supabase Edge Functions, Plaid integration)
-**Last reviewed:** 2026-07-05
+**Applies to:** Penny Pilot (mobile and web app, Nhost backend, Nhost Functions, Plaid integration, Anthropic AI integration)
+**Last reviewed:** 2026-12-13
 **Stage:** Pre-launch / active development
 
 ## Purpose
@@ -17,10 +17,12 @@ specific policies in this folder implement that commitment.
 Applies to:
 
 - The Penny Pilot mobile/web client (`src/`)
-- The Supabase project backing it (Postgres database, Auth, Storage, Edge Functions)
-- The Plaid integration (`supabase/functions/plaid-*`)
-- Source control, build, and distribution tooling (GitHub, Expo/EAS, App Store Connect,
-  Google Play Console)
+- The Nhost project backing it (Postgres database, Hasura GraphQL, Auth, Storage,
+  Functions), configured in `nhost/`
+- The Plaid integration (`functions/plaid-*.ts`)
+- The AI category integration with Anthropic (`functions/categorize-merchants.ts`)
+- Source control, build, and distribution tooling (GitHub, Expo/EAS, Vercel, App Store
+  Connect, Google Play Console)
 - Any future employee, contractor, or agent (human or automated) with access to the above
 
 Does not apply to end users' own devices or bank accounts, which remain under the user's
@@ -47,13 +49,14 @@ Offboarding) already describe what changes when that happens.
    client. See [Encryption Standards](encryption-standards.md) and
    [Data Classification & Handling](data-classification-handling.md).
 3. **No home-grown credential storage.** Penny Pilot does not implement its own password
-   hashing or storage. User sign-in is delegated entirely to Apple and Google via Supabase
-   Auth. See [Password & MFA Policy](password-mfa-policy.md).
+   hashing or storage. In the app, user sign-in is delegated to Apple and Google through
+   Nhost Auth. See [Password & MFA Policy](password-mfa-policy.md).
 4. **Secrets stay out of the client and out of git.** Plaid's client secret, the Plaid
-   token-encryption key, and the Supabase service-role key exist only as Supabase Edge
-   Function secrets, never as `EXPO_PUBLIC_*` variables and never committed to source
-   control (`.env` is git-ignored; only `.env.example`, with placeholder values, is
-   tracked).
+   token-encryption key, and the Anthropic API key exist only as Nhost secrets, which
+   `nhost/nhost.toml` passes to Nhost Functions. The Hasura admin secret is created by
+   Nhost and used only on the server. None of them is ever an `EXPO_PUBLIC_*` variable or
+   committed to source control (`.env` is git-ignored; only `.env.example`, with
+   placeholder values, is tracked).
 5. **Honesty about current maturity.** Where a control described in a larger company's
    security program doesn't exist yet at Penny Pilot's current size (a SIEM, a dedicated
    on-call rotation, background checks, a bug bounty), the relevant policy says so and

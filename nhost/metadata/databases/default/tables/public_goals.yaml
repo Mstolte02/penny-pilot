@@ -1,6 +1,10 @@
 table:
   name: goals
   schema: public
+object_relationships:
+  - name: linked_account
+    using:
+      foreign_key_constraint_on: linked_account_id
 select_permissions:
   - role: user
     permission:
@@ -20,10 +24,17 @@ select_permissions:
       filter:
         user_id:
           _eq: X-Hasura-User-Id
+# A linked account, when set, must be the caller's own.
 insert_permissions:
   - role: user
     permission:
-      check: {}
+      check:
+        _or:
+          - linked_account_id:
+              _is_null: true
+          - linked_account:
+              user_id:
+                _eq: X-Hasura-User-Id
       columns:
         - id
         - kind
@@ -54,7 +65,16 @@ update_permissions:
       filter:
         user_id:
           _eq: X-Hasura-User-Id
-      check: null
+      check:
+        _and:
+          - user_id:
+              _eq: X-Hasura-User-Id
+          - _or:
+              - linked_account_id:
+                  _is_null: true
+              - linked_account:
+                  user_id:
+                    _eq: X-Hasura-User-Id
 delete_permissions:
   - role: user
     permission:

@@ -73,6 +73,25 @@ describe('detectSubscriptions', () => {
     expect(found[0]).toMatchObject({ name: 'Spotify', source: 'plaid', cycle: 'monthly' });
   });
 
+  it('counts a twice-a-month charge twice a month', () => {
+    const found = detectSubscriptions(
+      [row('Meal kit', '2026-11-01', 20), row('Meal kit', '2026-11-15', 20)],
+      [stream('Meal kit', 'SEMI_MONTHLY', { averageAmount: 20 })],
+      noBills
+    );
+    expect(found[0]).toMatchObject({ cycle: 'twice-monthly' });
+    expect(found[0]?.monthly).toBeCloseTo(40);
+  });
+
+  it('keeps a Plaid stream active when no charge is in the window yet', () => {
+    const found = detectSubscriptions(
+      [row('Netflix', '2026-11-05', 15.49)],
+      [stream('Spotify', 'MONTHLY', { averageAmount: 11.99 })],
+      noBills
+    );
+    expect(found.find((item) => item.name === 'Spotify')).toMatchObject({ active: true });
+  });
+
   it('leaves bills out', () => {
     const rent = ['2026-09-01', '2026-10-01', '2026-11-01'].map((date) => row('Oak Apartments', date, 1500));
     expect(detectSubscriptions(rent, [], (r) => r.item === 'Oak Apartments')).toHaveLength(0);

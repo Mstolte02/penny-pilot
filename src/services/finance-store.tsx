@@ -1188,6 +1188,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     };
   }, []);
 
+  const spending = useMemo(() => spendingRows(transactions), [transactions]);
   const value = useMemo<FinanceStore>(() => {
     const setTransactions = (updater: Updater<StoredTransaction[]>) => {
       markUserEdited();
@@ -1214,7 +1215,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
 
     return {
       ready,
-      spending: spendingRows(transactions),
+      spending,
       transactions,
       planLines,
       adjustments,
@@ -1353,6 +1354,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     };
   }, [
     ready,
+    spending,
     transactions,
     planLines,
     adjustments,

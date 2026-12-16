@@ -48,7 +48,7 @@ export function MonthOverview({
   const plan = sections.reduce((sum, section) => sum + section.capacity, 0);
   const left = plan - monthOut;
   const unplanned = monthIn - plan;
-  const spentShare = plan > 0 ? Math.min(1, monthOut / plan) : 0;
+  const spentShare = plan > 0 ? Math.max(0, Math.min(1, monthOut / plan)) : 0;
 
   return (
     <View style={styles.wrap}>
@@ -70,7 +70,10 @@ export function MonthOverview({
         {monthIn > received && <ThemedText type="small" style={styles.soft}>
           Planned income {formatMoney(monthIn)} · {formatMoney(monthIn - received)} still expected
         </ThemedText>}
-        <View style={styles.track}>
+        <View style={styles.track} accessible accessibilityRole="image"
+          accessibilityLabel={plan > 0
+            ? `${formatMoney(monthOut, 2)} spent of ${formatMoney(plan, 2)} planned. ${Math.round(pace * 100)}% of the month elapsed.`
+            : 'No monthly spending target set'}>
           <View
             style={[
               styles.fill,
@@ -78,7 +81,6 @@ export function MonthOverview({
             ]}
           />
           <View
-            accessibilityLabel="Where you would be on an even pace"
             style={[styles.paceMark, { left: `${Math.round(pace * 100)}%` }]}
           />
         </View>
@@ -97,7 +99,7 @@ export function MonthOverview({
         </View>
       </View>
 
-      <ThemedText type="small" style={{ color: theme.leather }}>
+      <ThemedText type="small" style={{ color: theme.secondary }}>
         Plan vs spending
       </ThemedText>
       {sections.map((section) => {
@@ -114,7 +116,7 @@ export function MonthOverview({
               accessibilityState={{ expanded: isOpen }}
               onPress={() => setOpen((current) => ({ ...current, [section.title]: !current[section.title] }))}
               style={styles.rowHead}>
-              <Ionicons name={iconForCategory(section.title)} size={20} color={theme.leather} />
+              <Ionicons name={iconForCategory(section.title)} size={20} color={theme.secondary} />
               <View style={styles.flex}>
                 <View style={styles.between}>
                   <ThemedText type="smallBold" numberOfLines={1} style={styles.flex}>

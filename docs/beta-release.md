@@ -18,12 +18,33 @@ npm ci
 npm test -- --runInBand
 npx tsc --noEmit
 npm run lint
-npm audit --omit=dev --audit-level=high
+npm audit --audit-level=moderate
 npx expo install --check
 eas config --platform ios --profile production
 ```
 
 After release approval, create an iOS production build in EAS. Verify its commit and version before [submitting that specific build](https://docs.expo.dev/submit/ios/). No automatic submission is configured. Start with internal testers. Complete beta information and review instructions before [external testing](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers).
+
+## TestFlight handoff
+
+The owner should approve the build and distribution separately. Check existing automatic distribution groups before submitting. Keep the uncommitted design preview out of the upload. Use a fresh checkout of the approved commit with no local changes.
+
+```sh
+git status --porcelain
+git rev-parse HEAD
+eas whoami
+eas build --platform ios --profile production --non-interactive
+```
+
+Verify the EAS build details against the recorded commit, app identifier and build number. If credentials are missing, finish signing with the Apple team owner. After distribution approval, use `eas submit --platform ios --profile production --id BUILD_ID` with the verified production build ID. Check processing in App Store Connect before assigning testers. Use the [session guide](beta-sessions.md) and [offline scorecard](beta-scorecard.html) for the first round.
+
+### Suggested TestFlight description
+
+Penny Pilot helps you plan bills, set money aside for bigger costs, and see how a purchase could change your daily budget. Start by entering sample monthly pay and a bill. Bank linking is optional.
+
+### Suggested What to Test
+
+Try the manual setup, preview a purchase, log it and undo it. Check how a split purchase and a reimbursement affect the monthly report. Tell us where you hesitated and which numbers were unclear. Please use made-up amounts and merchants. Keep account information and personal screenshots out of feedback.
 
 ## What to test
 

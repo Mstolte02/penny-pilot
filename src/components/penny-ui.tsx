@@ -421,7 +421,7 @@ export function PageHead({ eyebrow, title, subtitle, action, mascot }: PageHeadP
           shadowColor: theme.leatherDark,
         },
       ]}>
-      <View style={styles.pageHeadArt} pointerEvents="none">
+      <View style={styles.pageHeadArt} pointerEvents="none" aria-hidden>
         <Scene />
         <SceneWash />
       </View>
@@ -435,6 +435,7 @@ export function PageHead({ eyebrow, title, subtitle, action, mascot }: PageHeadP
         ) : null}
         <ThemedText
           type="title"
+          accessibilityRole="header"
           style={[styles.pageHeadTitle, { fontSize: titleSize, lineHeight: Math.round(titleSize * 1.15) }]}
           numberOfLines={1}
           adjustsFontSizeToFit
@@ -523,6 +524,9 @@ export function SegmentedToggle<T extends string | number>({
         return (
           <Pressable
             key={String(option.value)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: on }}
+            aria-pressed={on}
             onPress={() => onChange(option.value)}
             style={({ pressed }) => [
               styles.toggleButton,
@@ -715,6 +719,9 @@ export function ToggleChip({
   return (
     <Pressable
       onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      aria-pressed={selected}
       style={({ pressed }) => [
         styles.toggleChip,
         {
@@ -728,7 +735,7 @@ export function ToggleChip({
       ]}>
       <ThemedText
         type="smallBold"
-        style={{ color: selected ? '#FFFFFF' : theme.navy, fontWeight: 800 }}>
+        style={{ color: selected ? theme.onPrimary : theme.navy, fontWeight: 800 }}>
         {selected ? `✓ ${label}` : label}
       </ThemedText>
     </Pressable>
@@ -748,6 +755,8 @@ export function PillButton({ children, tone = 'quiet', onPress, disabled }: Pill
   return (
     <Pressable
       disabled={disabled}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!disabled }}
       onPress={disabled ? undefined : onPress}
       style={({ pressed }) => [
         styles.pillButton,
@@ -1282,6 +1291,7 @@ const styles = StyleSheet.create({
     flexWrap: 'nowrap',
   },
   toggleButton: {
+    minHeight: 44,
     paddingVertical: 7,
     paddingHorizontal: 12,
     borderRadius: 3,
@@ -1339,7 +1349,7 @@ const styles = StyleSheet.create({
     fontWeight: 300,
   },
   pillButton: {
-    minHeight: 42,
+    minHeight: 44,
     paddingHorizontal: Spacing.three,
     borderRadius: Radius.control,
     borderWidth: 1,
@@ -1375,7 +1385,7 @@ const styles = StyleSheet.create({
     borderRadius: 2,
   },
   toggleChip: {
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: Spacing.three,
     borderRadius: Radius.control,
     borderWidth: 1,

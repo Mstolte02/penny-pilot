@@ -107,7 +107,7 @@ export function BillsBoard({
           pressed && { opacity: 0.75 },
         ]}>
         <View style={[styles.icon, { backgroundColor: theme.backgroundSelected }]}>
-          <Ionicons name={iconFor(bill)} size={18} color={theme.leather} />
+          <Ionicons name={iconFor(bill)} size={18} color={theme.secondary} />
         </View>
         <View style={styles.flex}>
           <ThemedText type="smallBold" numberOfLines={1}>
@@ -139,7 +139,7 @@ export function BillsBoard({
   };
 
   const label = (text: string) => (
-    <ThemedText type="small" style={[styles.label, { color: theme.leather }]}>
+    <ThemedText type="small" style={[styles.label, { color: theme.secondary }]}>
       {text}
     </ThemedText>
   );
@@ -218,7 +218,7 @@ export function BillsBoard({
           {paid.length > 0 && pickedDay == null ? (
             <>
               <Pressable onPress={() => setShowPaid((value) => !value)} hitSlop={6}>
-                <ThemedText type="small" style={[styles.label, { color: theme.leather }]}>
+                <ThemedText type="small" style={[styles.label, { color: theme.secondary }]}>
                   Paid this month · {paid.length} {showPaid ? '⌃' : '⌄'}
                 </ThemedText>
               </Pressable>
@@ -229,7 +229,7 @@ export function BillsBoard({
       )}
 
       <View style={styles.subsHead}>
-        <ThemedText type="small" style={[styles.label, { color: theme.leather }]}>
+        <ThemedText type="small" style={[styles.label, { color: theme.secondary }]}>
           Subscriptions · {formatMoney(subscriptionMonthly)} a month
         </ThemedText>
         {subscriptionCount > 0 ? (

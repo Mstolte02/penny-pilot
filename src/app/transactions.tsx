@@ -803,6 +803,7 @@ export default function TransactionsScreen() {
               {userEntries.length > 0 ? (
                 <>
                   <Pressable
+                    accessibilityRole="button" accessibilityState={{ expanded: showRecent }}
                     onPress={() => setShowRecent((value) => !value)}
                     style={styles.disclosureRow}>
                     <ThemedText type="smallBold" style={{ color: theme.secondary }}>
@@ -817,6 +818,8 @@ export default function TransactionsScreen() {
                     ? recentEntries.map((transaction) => (
                         <Pressable
                           key={transaction.id}
+                          accessibilityRole="button"
+                          accessibilityHint="Edit this transaction"
                           onPress={() =>
                             transaction.source === 'bank'
                               ? setCategoryEditFor(transaction)

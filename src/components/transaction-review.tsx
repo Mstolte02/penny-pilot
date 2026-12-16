@@ -590,7 +590,7 @@ function CategorySelector({
     <View style={styles.editorField}>
       <ThemedText type="smallBold">{label}</ThemedText>
       <Pressable
-        accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded: open }}
+        accessibilityRole="button" accessibilityLabel={label} accessibilityValue={{ text: value || 'Choose' }} accessibilityState={{ expanded: open }}
         onPress={() => setOpen((current) => !current)}
         style={[
           styles.dropdownButton,
@@ -610,6 +610,8 @@ function CategorySelector({
           {options.map((option) => (
             <Pressable
               key={option}
+              accessibilityRole="button"
+              accessibilityState={{ selected: option === value }}
               onPress={() => {
                 onChange(option);
                 setOpen(false);

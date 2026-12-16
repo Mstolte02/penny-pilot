@@ -10,7 +10,7 @@ import { Nunito_700Bold } from '@expo-google-fonts/nunito/700Bold';
 import { Nunito_800ExtraBold } from '@expo-google-fonts/nunito/800ExtraBold';
 import { Nunito_900Black } from '@expo-google-fonts/nunito/900Black';
 import { useFonts } from 'expo-font';
-import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, ThemeProvider, usePathname } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import { Landing } from '@/components/landing';
@@ -50,7 +50,16 @@ function navigationTheme(scheme: 'light' | 'dark') {
   };
 }
 
+const pageNames: Record<string, string> = {
+  '/': 'Today', '/setup': 'Set up your budget', '/transactions': 'Bills', '/logbook': 'Reports',
+  '/auth': 'Settings', '/budget': 'Month', '/afford': 'Purchase check', '/hangar': 'Tools',
+};
+
 function ThemedNavigation() {
+  const path = usePathname();
+  useEffect(() => {
+    if (Platform.OS === 'web') document.title = (pageNames[path] ?? 'Budget') + ' | Penny Pilot';
+  }, [path]);
   const { scheme } = useThemePreference();
   const { status } = useConsent();
   const [setupComplete, setSetupComplete] = useState<boolean | null>(null);

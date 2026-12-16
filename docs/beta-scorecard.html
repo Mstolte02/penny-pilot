@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Penny Pilot | Beta session</title>
+<style>
+*{box-sizing:border-box}body{background:#f3ebdd;color:#1b2742;margin:0;font:16px/1.45 system-ui}main{max-width:760px;margin:auto;padding:24px 16px}h1,h2{font-family:Georgia,serif;margin:.35em 0}h1{font-size:2.3rem}header{padding:22px;color:#fffcf5;background:#1b2742;border-radius:14px}header b{color:#ffca78;letter-spacing:.13em;font-size:.8rem}section{background:#fffcf5;border:1px solid #d9c7ab;border-left:5px solid #944519;padding:16px;margin:14px 0;border-radius:8px}label{display:block;font-weight:600;margin:.7em 0}input,textarea,select,button{font:inherit;color:inherit;background:white;min-height:44px;padding:9px;border:1px solid #786e60;border-radius:6px}input,textarea,select{width:100%;display:block}button{cursor:pointer}button[type=submit]{color:white;background:#944519;font-weight:700}output{display:block;margin:.5em 0}progress{width:100%;accent-color:#297453}.row{display:grid;gap:12px;grid-template-columns:1fr 1fr}small{display:block;font-weight:400}footer{padding-bottom:24px}
+</style>
+<main>
+<header><b>PENNY PILOT · RESEARCH</b><h1>Beta session</h1>Use a participant code. Leave out names, real transactions and account details. This form stays on this device. Download before closing.</header>
+<form autocomplete="off">
+<section><div class="row"><label>Session code<input name="session" placeholder="P01" required maxlength="16" pattern="[A-Za-z0-9_]+"></label><label>Build number<input name="build" required inputmode="numeric" pattern="[0-9]+"></label></div>
+<label>Device and access settings<input name="device" placeholder="iPhone, larger text"></label></section>
+<section><h2>Tasks</h2><div id="tasks"></div>
+<progress max="6" value="0" aria-label="Tasks scored"></progress>
+<output aria-live="polite" id="summary">0 of 6 scored</output></section>
+<section><h2>Debrief</h2><label>What made them hesitate?<textarea rows="3" name="friction"></textarea></label>
+<label>What would they use next week?<textarea rows="2" name="value"></textarea></label>
+<label>First price shown<select name="firstPrice"><option>Not asked</option><option>$5.99 monthly</option><option>$49.99 annually</option></select></label>
+<label>Preferred option<select name="choice"><option>Not asked</option><option>Free manual</option><option>Monthly sync</option><option>Annual sync</option><option>Neither</option></select></label>
+<label>Reason and follow-up<textarea rows="2" name="followup"></textarea></label>
+<label>Critical issue<select name="issue"><option>None observed</option><option>Unexpected money total</option><option>Duplicate entry</option><option>Account data exposure</option><option>Could not cancel</option><option>Other</option></select></label>
+</section>
+<footer><button type="submit">Download session</button> <button type="reset">Clear</button><output id="status"></output></footer>
+</form></main>
+<script>
+const form=document.querySelector('form'),tasks=document.querySelector('#tasks');
+const labels=['Manual setup','Reserve money for a trip','Preview dinner','Log and undo','Split and reimburse','Find a change and milestone'];
+for(const title of labels){
+ const label=document.createElement('label'),select=document.createElement('select');
+ label.textContent=title;select.required=true;select.name=title;
+ select.add(new Option('Select result',''));
+ for(const result of ['Independent','Assisted','Blocked','Skipped'])select.add(new Option(result,result));
+ label.append(select);tasks.append(label);
+}
+function summarize(){
+ const scores=Array.from(tasks.querySelectorAll('select'),s=>s.value).filter(Boolean);
+ document.querySelector('progress').value=scores.length;
+ document.querySelector('#summary').textContent=scores.length+' of 6 scored · '+scores.filter(v=>v==='Independent').length+' independent';
+}
+form.onchange=summarize;
+form.onreset=e=>{if(!confirm('Clear this session? Unsaved answers will be lost.'))e.preventDefault();else {document.querySelector('#status').textContent='';setTimeout(summarize,0)}};
+form.onsubmit=e=>{
+ e.preventDefault();
+ const record=Object.fromEntries(new FormData(form));
+ const link=document.createElement('a');
+ link.href=URL.createObjectURL(new Blob([JSON.stringify(record,null,2)],{type:'application/json'}));
+ link.download='penny-beta-'+record.session+'-'+record.build+'.json';
+ link.click();setTimeout(()=>URL.revokeObjectURL(link.href),10000);
+ document.querySelector('#status').textContent='Download requested. Check the file before clearing.';
+};
+</script></html>

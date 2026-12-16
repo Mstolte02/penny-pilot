@@ -16,7 +16,7 @@ import { useQuickEntry } from '@/components/quick-entry';
 import { PurchasePreview } from '@/components/purchase-preview';
 import { dailyReason, weekReview } from '@/domain/check-in';
 import { DailyBreakdown } from '@/components/daily-breakdown';
-import { daysInMonthOf, formatMoney } from '@/domain/mobile-finance';
+import { daysInMonthOf, formatMoney, todayLocal } from '@/domain/mobile-finance';
 import { pennyInsights } from '@/domain/penny-insights';
 import { useTheme } from '@/hooks/use-theme';
 import { GoalProgress } from '@/components/goal-progress';
@@ -99,18 +99,22 @@ export default function TodayScreen() {
 
   const numbers = useDailyPlan();
   const { now, check, daily: today } = numbers;
+  const day = todayLocal(now);
+  const calendarDay = useMemo(() => new Date(day + 'T12:00:00'), [day]);
   const view = {
     ...numbers,
     monthName: now.toLocaleDateString('en-US', { month: 'long' }),
-    unsure: unsureCount(ledger, resolvedReviewIds),
-    note: gentleNote(transactions, now),
+    unsure: useMemo(() => unsureCount(ledger, resolvedReviewIds), [ledger, resolvedReviewIds]),
+    note: useMemo(() => gentleNote(transactions, calendarDay), [transactions, calendarDay]),
   };
 
   const insight = useMemo(() => {
     const fixed = planLines.filter(line => line.type === 'fixed');
+    const start = todayLocal(new Date(calendarDay.getFullYear(), calendarDay.getMonth() - 3, 1));
     return spendingChange(transactions.filter(row => row.source !== 'sample' &&
-      !fixed.some(line => lineMatchesTransaction(row, line))), now);
-  }, [planLines, transactions, now]);
+      row.date >= start &&
+      !fixed.some(line => lineMatchesTransaction(row, line))), calendarDay);
+  }, [planLines, transactions, calendarDay]);
   const focusGoal = goals.find(goal => goal.target > 0 && goal.current < goal.target)
     ?? goals.find(goal => goal.target > 0);
 
@@ -129,32 +133,36 @@ export default function TodayScreen() {
   useEffect(() => { void schedule(); }, [schedule]);
 
   const [weeklyOpen, setWeeklyOpen] = useState(false);
-  const weekly = useMemo(() => weekReview(transactions, now), [transactions, now]);
+  const weekly = useMemo(() => weekReview(transactions, calendarDay), [transactions, calendarDay]);
   const overBy = view.safe.remaining < 0 ? Math.abs(view.safe.remaining) : 0;
   const fuel = view.safe.flexBudget > 0 ? Math.min(1, Math.max(0, view.safe.remaining / view.safe.flexBudget)) : 0;
   const todayDate = now.getDate();
   const monthShare = todayDate / (daysInMonthOf(view.safe.month) || 30);
-  const weekBills = upcomingCosts(planLines, transactions, now, daysFrom(now, 6))
-    .filter(bill => bill.date && !bill.overdue);
+  const weekBills = useMemo(() => upcomingCosts(planLines, transactions, calendarDay, daysFrom(calendarDay, 6))
+    .filter(bill => bill.date && !bill.overdue), [planLines, transactions, calendarDay]);
   const weekday = (date: string) =>
     new Date(date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' });
   // The budget section furthest through its money this month.
-  const hot = (() => {
+  const planMonth = numbers.safe.month;
+  const hot = useMemo(() => {
     const capacity = new Map<string, number>();
     for (const line of planLines) {
       if (line.type !== 'flexible' || !(line.amount > 0)) continue;
       capacity.set(line.section, (capacity.get(line.section) ?? 0) + line.amount);
     }
+    const totals = new Map<string, number>();
+    for (const row of transactions) {
+      if (row.type === 'expense' && row.date.startsWith(planMonth)) {
+        totals.set(row.category, (totals.get(row.category) ?? 0) + row.moneyOut);
+      }
+    }
     let best: { name: string; share: number } | null = null;
     for (const [name, cap] of capacity) {
-      const spent = transactions
-        .filter((row) => row.type === 'expense' && row.category === name && row.date.slice(0, 7) === view.safe.month)
-        .reduce((sum, row) => sum + row.moneyOut, 0);
-      const share = spent / cap;
+      const share = (totals.get(name) ?? 0) / cap;
       if (!best || share > best.share) best = { name: name.split(' &')[0].trim(), share };
     }
     return best;
-  })();
+  }, [transactions, planLines, planMonth]);
 
   const toggleReminder = async (name: string) => {
     if (!reminders[name] && !(await requestReminderPermission())) {
@@ -351,7 +359,7 @@ export default function TodayScreen() {
 
         {weekBills.length > 0 ? (
           <View style={[styles.timeline, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
-            <ThemedText type="small" style={{ color: theme.leather }}>
+            <ThemedText type="small" style={{ color: theme.secondary }}>
               {Platform.OS === 'web' ? 'Next up' : 'Next up · tap a bill to toggle its reminder'}
             </ThemedText>
             {weekBills.map((bill) => (

@@ -87,7 +87,7 @@ type DrillCategory = { name: string; value: number; color: string; subs: DrillSu
 export default function LogbookScreen() {
   const theme = useTheme();
   const { spending: transactions, transactions: ledger, planLines, goals, bankAccounts, lifeProfile, updateTransaction } = useFinance();
-  const { tab } = useLocalSearchParams<{ tab?: string }>();
+  const { tab, category: requestedCategory } = useLocalSearchParams<{ tab?: string; category?: string }>();
   const [active, setActive] = useState(tab === 'networth' ? 'networth' : 'report');
   const [weekly, setWeekly] = useState(100);
   const [todaysDollars, setTodaysDollars] = useState(false);
@@ -129,7 +129,14 @@ export default function LogbookScreen() {
 
   useFocusEffect(useCallback(() => {
     setActive(tab === 'networth' ? 'networth' : 'report');
-  }, [tab]));
+    if (typeof requestedCategory === 'string' && requestedCategory) {
+      setChosenMonth(todayLocal().slice(0, 7));
+      setOpenCategory(requestedCategory);
+      setOpenSub(null);
+      setNotice('');
+      setSheet('breakdown');
+    }
+  }, [tab, requestedCategory]));
 
   const showMonth = (value: string, category: string | null = null) => {
     setChosenMonth(value);

@@ -19,7 +19,9 @@ import { DailyBreakdown } from '@/components/daily-breakdown';
 import { daysInMonthOf, formatMoney } from '@/domain/mobile-finance';
 import { pennyInsights } from '@/domain/penny-insights';
 import { useTheme } from '@/hooks/use-theme';
-import { useFinance } from '@/services/finance-store';
+import { GoalProgress } from '@/components/goal-progress';
+import { spendingChange } from '@/domain/progress';
+import { lineMatchesTransaction, useFinance } from '@/services/finance-store';
 import { useDailyPlan } from '@/services/safe-to-spend';
 import { requestReminderPermission, scheduleCurrentReminders } from '@/services/local-reminders';
 
@@ -104,10 +106,18 @@ export default function TodayScreen() {
     note: gentleNote(transactions, now),
   };
 
+  const insight = useMemo(() => {
+    const fixed = planLines.filter(line => line.type === 'fixed');
+    return spendingChange(transactions.filter(row => row.source !== 'sample' &&
+      !fixed.some(line => lineMatchesTransaction(row, line))), now);
+  }, [planLines, transactions, now]);
+  const focusGoal = goals.find(goal => goal.target > 0 && goal.current < goal.target)
+    ?? goals.find(goal => goal.target > 0);
+
   const goalNote = useMemo(() => {
     const goal = goals.find((item) => item.target > 0 && item.current / item.target >= 0.5);
     if (!goal) return null;
-    return notificationTemplates.goalMilestone(goal.name, Math.round((goal.current / goal.target) * 100));
+    return notificationTemplates.goalMilestone(goal.name, Math.min(100, Math.floor((goal.current / goal.target) * 100)));
   }, [goals]);
 
   const schedule = useCallback(() => scheduleCurrentReminders({
@@ -303,6 +313,18 @@ export default function TodayScreen() {
           ) : null}
         </View>
 
+        {insight && <Card>
+          <ThemedText type="smallBold" themeColor="primary">Your spending through day {insight.through}</ThemedText>
+          <ThemedText type="section">{insight.category} · {formatMoney(Math.abs(insight.delta), 2)} {insight.delta > 0 ? 'higher' : 'lower'}</ThemedText>
+          <ThemedText type="small">
+            {formatMoney(insight.current, 2)} this month versus {formatMoney(insight.usual, 2)} on average through the same day in {insight.months} recent months with recorded spending. Fixed bills excluded.
+          </ThemedText>
+          <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/logbook',
+            params: { tab: 'report', category: insight.category } })}>
+            <ThemedText type="smallBold" themeColor="primary">Review {insight.category} →</ThemedText>
+          </Pressable>
+        </Card>}
+
         {weekly.current.length > 0 && <Card>
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: weeklyOpen }}
             onPress={() => setWeeklyOpen(open => !open)}>
@@ -355,6 +377,13 @@ export default function TodayScreen() {
           </View>
         ) : null}
 
+        {focusGoal && <Card>
+          <ThemedText type="section">{focusGoal.name}</ThemedText>
+          <GoalProgress current={focusGoal.current} target={focusGoal.target} />
+          <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/budget', params: { tool: 'goals', goal: focusGoal.id } })}>
+            <ThemedText type="smallBold" themeColor="primary">Update savings →</ThemedText>
+          </Pressable>
+        </Card>}
         {view.unsure > 0 ? (
           <Pressable
             accessibilityRole="button"
@@ -372,7 +401,7 @@ export default function TodayScreen() {
               Sort
             </ThemedText>
           </Pressable>
-        ) : view.note ? (
+        ) : !insight && view.note ? (
           <ThemedText type="small" themeColor="textSecondary" style={styles.center}>
             {view.note}
           </ThemedText>

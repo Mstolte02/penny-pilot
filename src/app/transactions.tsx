@@ -243,11 +243,12 @@ export default function TransactionsScreen() {
     [plannedExpenses, recurringStreams, storeTransactions, now]
   );
 
+  const asOf = todayLocal(now);
   const subscriptions = useMemo(() => {
     const fixedLines = planLines.filter((line) => line.type === 'fixed');
     const real = storeTransactions.filter((row) => row.source !== 'sample');
     return detectSubscriptions(real, recurringStreams, (row) =>
-      fixedLines.some((line) => lineMatchesTransaction(row as StoredTransaction, line))
+      fixedLines.some((line) => lineMatchesTransaction(row as StoredTransaction, line)), asOf
     ).map((subscription) => {
       const sample = real.find((row) => row.item === subscription.name);
       return {
@@ -256,8 +257,11 @@ export default function TransactionsScreen() {
         inBudget: sample ? planLines.some((line) => lineMatchesTransaction(sample, line)) : false,
       };
     });
-  }, [storeTransactions, planLines, recurringStreams]);
+  }, [storeTransactions, planLines, recurringStreams, asOf]);
   const activeSubscriptions = subscriptions.filter((subscription) => subscription.active);
+  const horizon = daysFrom(now, 13);
+  const renewals = activeSubscriptions.filter(item => item.nextExpected && item.nextExpected >= asOf && item.nextExpected <= horizon)
+    .sort((a, b) => a.nextExpected!.localeCompare(b.nextExpected!));
   const increases = activeSubscriptions.filter(item => item.priceRise);
   const historicalSubscriptions = subscriptions.filter((subscription) => !subscription.active);
   const visibleSubscriptions = showHistoricalSubscriptions ? historicalSubscriptions : activeSubscriptions;
@@ -925,6 +929,18 @@ export default function TransactionsScreen() {
               Add one Penny missed
             </PillButton>
           </Card>
+          {renewals.length > 0 && <Card>
+            <ThemedText type="smallBold" themeColor="primary">Possible renewals · next 14 days</ThemedText>
+            <ThemedText type="section">{formatMoney(renewals.reduce((sum, item) => sum + item.amount, 0), 2)} estimated</ThemedText>
+            {renewals.map(item => <Pressable key={item.id} accessibilityRole="button"
+              style={{ paddingVertical: 7 }} onPress={() => openSubscriptionHistory(item.id)}>
+              <ThemedText type="smallBold">{item.name} · {formatMoney(item.amount, 2)}</ThemedText>
+              <ThemedText type="small" themeColor="primary">{dayLabel(item.nextExpected!)} · {item.cycle} · View charges →</ThemedText>
+            </Pressable>)}
+            <ThemedText type="small" themeColor="textSecondary">
+              One upcoming charge per subscription, estimated from past payments. This list does not change your budget.
+            </ThemedText>
+          </Card>}
           {increases.length > 0 && <Card>
             <ThemedText type="section">Subscription increases</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
@@ -1004,6 +1020,8 @@ export default function TransactionsScreen() {
                         ? `Active as of ${dayLabel(subscription.activeAsOf)}`
                         : `${dayLabel(subscription.firstSeen)} to ${dayLabel(subscription.lastSeen)}`}
                     </ThemedText>
+                    {subscription.nextExpected && subscription.nextExpected >= asOf &&
+                      <ThemedText type="small" themeColor="textSecondary">Expected {dayLabel(subscription.nextExpected)}</ThemedText>}
                   </View>
                   <ThemedText type="money" style={{ fontSize: 17 }}>
                     {formatMoney(subscription.monthly)}/mo · {formatMoney(subscription.monthly * 12)}/yr

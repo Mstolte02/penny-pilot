@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { PlannedExpenseModal, type PlannedExpenseDraft } from '@/components/plan-editors';
+import { daysFrom } from '@/domain/daily-plan';
 import { BankLinkButton } from '@/components/bank-link-button';
 import { ExternalLink } from '@/components/external-link';
 import { Card, PennyBadge, PillButton, StepDots } from '@/components/penny-ui';
@@ -31,6 +33,7 @@ import {
   mergeSetAsides,
   monthlySetAsideTotal,
   omitYearlyBillLines,
+  plannedSetAsides,
   yearlyFromCharges,
   yearlyFromStreams,
 } from '@/domain/set-aside';
@@ -48,7 +51,7 @@ import { rememberAutoPlan, suggestBudget } from '@/domain/suggested-budget';
 import { useConsent } from '@/hooks/use-consent';
 import { useTheme } from '@/hooks/use-theme';
 import { authService, financeDataService } from '@/services';
-import { AUTO_PLAN_KEY, useFinance, type PlanLine } from '@/services/finance-store';
+import { AUTO_PLAN_KEY, useFinance, type PlanLine, type PlannedExpensePlan } from '@/services/finance-store';
 import { importFailureNeedsRebuild, pickImportPreview } from '@/services/import-file';
 import { userFacingError } from '@/services/user-facing-error';
 
@@ -67,11 +70,16 @@ export default function SetupScreen() {
     guessCategory,
     setPlanLines,
     setLifeProfile,
+    plannedExpenses,
+    setPlannedExpenses,
     lifeProfile,
     recurringStreams,
     bankSync,
   } = useFinance();
 
+  const [bankMethod, setBankMethod] = useState(false);
+  const [expenseDraft, setExpenseDraft] = useState<PlannedExpenseDraft | null>(null);
+  const [upcoming, setUpcoming] = useState<PlannedExpensePlan | null>(null);
   const [step, setStep] = useState(SIGN_IN_STEP);
   const [hydrated, setHydrated] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
@@ -112,8 +120,10 @@ export default function SetupScreen() {
   );
   const agreed = agreedOverride ?? consentStatus === 'granted';
   const readMoney = (text: string) => {
-    const clean = text.trim().replace(/^\$/, '').replace(/,/g, '');
-    return /^\d+(\.\d{0,2})?$/.test(clean) ? Number(clean) : NaN;
+    const clean = text.trim().replace(/^\$/, '');
+    if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{0,2})?$/.test(clean)) return NaN;
+    const amount = Number(clean.replace(/,/g, ''));
+    return Number.isSafeInteger(Math.round(amount * 100)) ? amount : NaN;
   };
   const pay = readMoney(payText);
   const mainBill = billText.trim() ? readMoney(billText) : 0;
@@ -320,9 +330,13 @@ export default function SetupScreen() {
     setChangingLine(false);
   };
 
-  const setAsides = mergeSetAsides(yearlyFromStreams(recurringStreams), yearlyFromCharges(realTransactions), []);
+  const planned = plannedSetAsides(upcoming ? [...plannedExpenses, upcoming] : plannedExpenses);
+  const setAsides = mergeSetAsides(yearlyFromStreams(recurringStreams), yearlyFromCharges(realTransactions), planned);
+  const showBank = bankMethod || realTransactions.length > 0;
   const enabledSetAsides = setAsides.filter((item) => !setAsideOff.includes(item.id));
   const setAsideMonthly = monthlySetAsideTotal(setAsides, new Set(setAsideOff));
+  const previewPlan = manualReady ? manualDraft(pay, mainBill, billName) : null;
+  const previewDaily = previewPlan ? draftSafeToSpend(previewPlan.lines, [], new Date(), setAsideMonthly).perDay : 0;
   const planLinesForDraft = omitYearlyBillLines(draftLines, enabledSetAsides);
   const safe = draftSafeToSpend(planLinesForDraft, realTransactions, new Date(), setAsideMonthly);
   const bills = presentBills(planLinesForDraft);
@@ -367,6 +381,7 @@ export default function SetupScreen() {
       setSaveError(userFacingError(error, "Couldn't save your preferences yet. The budget is still on this device."));
     }
 
+    if (upcoming) setPlannedExpenses(current => current.some(row => row.id === upcoming.id) ? current : [...current, upcoming]);
     setPlanLines(approved);
     if (incomeMonthly > 0) {
       setLifeProfile(current => ({
@@ -403,21 +418,21 @@ export default function SetupScreen() {
 
   return (
     <ThemedView style={styles.fill}>
-      <ScrollView
+      <ScrollView key={step}
         contentContainerStyle={styles.scroll}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}>
         <SafeAreaView style={styles.safe}>
           <View style={styles.top}>
             <ThemedText type="smallBold" themeColor="textSecondary">
-              {WIZARD_STEPS[step]?.label}
+              {step + 1} of {WIZARD_STEPS.length} · {WIZARD_STEPS[step]?.label}
             </ThemedText>
             <StepDots total={WIZARD_STEPS.length} active={step} />
           </View>
 
-          <View style={styles.mascot}>
+          {step !== BANK_CONNECT_STEP && <View style={styles.mascot}>
             <PennyBadge mode="wizard" animated size={step === SIGN_IN_STEP ? 104 : 72} />
-          </View>
+          </View>}
 
           {step === SIGN_IN_STEP ? (
             <View style={styles.stack}>
@@ -499,9 +514,28 @@ export default function SetupScreen() {
 
           {step === BANK_CONNECT_STEP ? (
             <View style={styles.stack}>
-              <ThemedText type="title" style={styles.center}>
-                Start your budget
-              </ThemedText>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+                <PennyBadge mode="wizard" animated={false} size={54} />
+                <ThemedText type="section" style={{ flexShrink: 1 }}>Start your budget</ThemedText>
+              </View>
+              {realTransactions.length === 0 && <>
+                <ThemedText type="small" themeColor="textSecondary" style={styles.center}>
+                  Choose how to start. You can link a bank later.
+                </ThemedText>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {[false, true].map(bank => (
+                    <Pressable key={String(bank)} accessibilityRole="button" accessibilityState={{ selected: showBank === bank }}
+                      onPress={() => setBankMethod(bank)}
+                      style={{ flex: 1, minHeight: 48, justifyContent: 'center', borderRadius: Radius.card,
+                        borderWidth: 1, borderColor: theme.primary, backgroundColor: showBank === bank ? theme.primary : theme.background }}>
+                      <ThemedText type="smallBold" style={[styles.center, { color: showBank === bank ? theme.onPrimary : theme.primary }]}>
+                        {bank ? 'Bank or file' : 'Enter by hand'}
+                      </ThemedText>
+                    </Pressable>
+                  ))}
+                </View>
+              </>}
+              {showBank && <>
               <BankLinkButton
                 label="Connect a bank"
                 onStart={() => setReading(true)}
@@ -536,20 +570,21 @@ export default function SetupScreen() {
                   {importError}
                 </ThemedText>
               ) : null}
+              </>}
               {realTransactions.length > 0 ? (
                 <PillButton tone="primary" onPress={openDraftFromData}>
                   See the budget
                 </PillButton>
-              ) : (
+              ) : !showBank ? (
                 <Card>
-                  <ThemedText type="smallBold">Start without linking a bank</ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary">
-                    {variablePay ? 'Use the amount you can count on this month. Include pay already received.' : 'Enter take-home pay for this month and your largest fixed bill, if any.'}
-                  </ThemedText>
+                  {variablePay && <ThemedText type="small" themeColor="textSecondary">
+                    Use pay you can count on this month, including pay already received.
+                  </ThemedText>}
                   <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: variablePay }}
                     onPress={() => setVariablePay(value => !value)}>
                     <ThemedText type="smallBold" themeColor="primary">{variablePay ? '✓ ' : '○ '}My pay varies</ThemedText>
                   </Pressable>
+                  <ThemedText type="smallBold">Monthly take-home pay</ThemedText>
                   <TextInput
                     accessibilityLabel="Monthly pay"
                     value={payText}
@@ -559,6 +594,7 @@ export default function SetupScreen() {
                     placeholderTextColor={theme.textSecondary}
                     style={[styles.input, { color: theme.text, borderColor: theme.border }]}
                   />
+                  <ThemedText type="smallBold">Largest monthly bill (optional)</ThemedText>
                   <TextInput
                     accessibilityLabel="Rent or main bill"
                     value={billText}
@@ -568,6 +604,7 @@ export default function SetupScreen() {
                     placeholderTextColor={theme.textSecondary}
                     style={[styles.input, { color: theme.text, borderColor: theme.border }]}
                   />
+                  {mainBill > 0 && <ThemedText type="smallBold">Bill name</ThemedText>}
                   {mainBill > 0 && <TextInput
                     accessibilityLabel="Name of the main bill"
                     value={billName}
@@ -576,11 +613,22 @@ export default function SetupScreen() {
                     placeholderTextColor={theme.textSecondary}
                     style={[styles.input, { color: theme.text, borderColor: theme.border }]}
                   />}
+                  {payText.trim() && (!Number.isFinite(pay) || pay < 1) ? (
+                    <ThemedText type="small" themeColor="danger">Enter monthly pay of at least $1.</ThemedText>
+                  ) : !Number.isFinite(mainBill) ? (
+                    <ThemedText type="small" themeColor="danger">Check the bill amount or leave it blank.</ThemedText>
+                  ) : previewPlan ? <View accessibilityLiveRegion="polite" style={{ gap: 4 }}>
+                    <ThemedText type="section">{formatMoney(Math.max(0, Math.floor(previewDaily * 100 + 1e-8) / 100), 2)} a day</ThemedText>
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {previewDaily <= 0 ? 'No room left after bills and set-asides. Review your numbers.'
+                        : 'Estimate before other bills and savings. Monthly amounts round to whole dollars.'}
+                    </ThemedText>
+                  </View> : null}
                   <PillButton tone="primary" disabled={!bankReady} onPress={openDraftFromManual}>
-                    Use these numbers
+                    Review my budget
                   </PillButton>
                 </Card>
-              )}
+              ) : null}
             </View>
           ) : null}
 
@@ -620,7 +668,21 @@ export default function SetupScreen() {
                   {formatMoney(flexible)} for flexible spending this month. Lower this amount to leave room for savings and any missing bills.
                 </ThemedText>
               </Card>
-              {setAsides.map((item) => {
+              <Card>
+                <ThemedText type="smallBold">Any bigger expenses coming up?</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  {upcoming ? upcoming.name + ' · due ' + upcoming.date + ' · ' +
+                    formatMoney(planned.find(item => item.id === upcoming.id)?.monthlyAmount ?? 0, 2) + ' reserved this month.'
+                    : 'Optional. Try car insurance, a trip or school fees. Skip costs already included in your bills or yearly charges.'}
+                </ThemedText>
+                <PillButton onPress={() => setExpenseDraft(upcoming
+                  ? { ...upcoming, amount: String(upcoming.amount), saved: String(upcoming.saved ?? 0) }
+                  : { name: '', amount: '', date: daysFrom(new Date(), 90) })}>
+                  {upcoming ? 'Edit upcoming cost' : 'Add upcoming cost'}
+                </PillButton>
+                {upcoming && <PillButton onPress={() => setUpcoming(null)}>Remove from draft</PillButton>}
+              </Card>
+              {setAsides.filter(item => item.kind === 'yearly').map((item) => {
                 const on = !setAsideOff.includes(item.id);
                 return (
                   <Pressable
@@ -753,6 +815,8 @@ export default function SetupScreen() {
           ) : null}
         </SafeAreaView>
       </ScrollView>
+      {expenseDraft && <PlannedExpenseModal draft={expenseDraft} onChange={setExpenseDraft}
+        onClose={() => setExpenseDraft(null)} onSave={expense => { setUpcoming(expense); setExpenseDraft(null); }} />}
     </ThemedView>
   );
 }

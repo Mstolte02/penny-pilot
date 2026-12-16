@@ -6,14 +6,14 @@ import type { RecurringStream } from '@/domain/suggested-budget';
  * (weekly, monthly or yearly) at a steady amount, for something you could cancel.
  *
  * - Plaid's own recurring list is consulted first. Our check of the charges adds
- *   monthly and yearly ones Plaid missed.
+ *   monthly, quarterly and yearly ones Plaid missed.
  * - A weekly cycle counts only when Plaid agrees, so a steady coffee run is not a subscription.
  * - Bills are not subscriptions: anything that matches a fixed budget line, a bill
  *   category, or a bill word (rent, insurance, loan...) shows under Bills instead.
  * - A price rise does not drop a subscription. It is flagged.
  */
 
-export type SubscriptionCycle = 'weekly' | 'biweekly' | 'twice-monthly' | 'monthly' | 'yearly';
+export type SubscriptionCycle = 'weekly' | 'biweekly' | 'twice-monthly' | 'monthly' | 'quarterly' | 'yearly';
 
 export type SubscriptionRow = {
   date: string;
@@ -36,6 +36,7 @@ export type Subscription = {
   monthly: number;
   firstSeen: string;
   lastSeen: string;
+  nextExpected?: string;
   active: boolean;
   /** Plaid listed it, Penny's check found it, or both. */
   source: 'plaid' | 'penny' | 'both';
@@ -52,6 +53,7 @@ const PLAID_CYCLE: Record<string, SubscriptionCycle> = {
   BIWEEKLY: 'biweekly',
   SEMI_MONTHLY: 'twice-monthly',
   MONTHLY: 'monthly',
+  QUARTERLY: 'quarterly',
   ANNUALLY: 'yearly',
   YEARLY: 'yearly',
 };
@@ -61,6 +63,7 @@ const CYCLE_DAYS: Record<SubscriptionCycle, number> = {
   biweekly: 14,
   'twice-monthly': 15.2,
   monthly: 30.4,
+  quarterly: 91.3,
   yearly: 365,
 };
 const PER_MONTH: Record<SubscriptionCycle, number> = {
@@ -68,17 +71,12 @@ const PER_MONTH: Record<SubscriptionCycle, number> = {
   biweekly: 26 / 12,
   'twice-monthly': 2,
   monthly: 1,
+  quarterly: 1 / 3,
   yearly: 1 / 12,
 };
 
 function dayNumber(date: string) {
   return Math.round(new Date(`${date}T12:00:00Z`).getTime() / 86400000);
-}
-
-function median(values: number[]) {
-  const sorted = [...values].sort((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
 function isSteady(amounts: number[]) {
@@ -117,24 +115,48 @@ function readAmounts(amounts: number[]): { steady: boolean; priceRise: Subscript
 function cycleFromGaps(days: number[]): SubscriptionCycle | null {
   if (days.length < 2) return null;
   const gaps = days.slice(1).map((day, index) => day - days[index]);
-  const gap = median(gaps);
-  if (gap >= 5 && gap <= 9) return 'weekly';
-  if (gap >= 25 && gap <= 35) return 'monthly';
-  if (gap >= 330 && gap <= 400) return 'yearly';
+  const within = (min: number, max: number) => gaps.every(gap => gap >= min && gap <= max);
+  if (within(5, 9)) return 'weekly';
+  if (within(25, 35)) return 'monthly';
+  // Tolerate one missing month when at least two regular intervals support the pattern.
+  const regular = gaps.filter(gap => gap >= 25 && gap <= 35);
+  if (regular.length >= 2 && regular.length === gaps.length - 1 &&
+      gaps.some(gap => gap >= 55 && gap <= 66)) return 'monthly';
+  if (within(85, 97)) return 'quarterly';
+  if (within(330, 400)) return 'yearly';
   return null;
+}
+
+function nextCharge(dates: string[], cycle: SubscriptionCycle) {
+  if (!dates.length) return;
+  const last = new Date(dates[dates.length - 1] + 'T12:00:00Z');
+  if (!Number.isFinite(last.getTime())) return;
+  if (cycle === 'weekly' || cycle === 'biweekly' || cycle === 'twice-monthly') {
+    last.setUTCDate(last.getUTCDate() + Math.round(CYCLE_DAYS[cycle]));
+    return last.toISOString().slice(0, 10);
+  }
+  const months = cycle === 'monthly' ? 1 : cycle === 'quarterly' ? 3 : 12;
+  const year = last.getUTCFullYear();
+  const month = last.getUTCMonth() + months;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  // A short February should not shift a recurring 31st to the 28th in March.
+  const anchor = last.getUTCDate() >= 28
+    ? Math.max(...dates.slice(-3).map(date => Number(date.slice(8, 10)))) : last.getUTCDate();
+  return new Date(Date.UTC(year, month, Math.min(lastDay, anchor))).toISOString().slice(0, 10);
 }
 
 export function detectSubscriptions(
   rows: SubscriptionRow[],
   streams: RecurringStream[],
-  isFixedBill: (row: SubscriptionRow) => boolean
+  isFixedBill: (row: SubscriptionRow) => boolean,
+  asOf?: string
 ): Subscription[] {
-  const latest = rows.reduce((max, row) => (row.date > max ? row.date : max), '');
+  const latest = asOf ?? rows.reduce((max, row) => (row.date > max ? row.date : max), '');
   const latestDay = latest ? dayNumber(latest) : 0;
 
   const groups = new Map<string, SubscriptionRow[]>();
   for (const row of rows) {
-    if (row.type !== 'expense' || !(row.moneyOut > 0)) continue;
+    if (row.type !== 'expense' || !(row.moneyOut > 0) || row.date > latest || !Number.isFinite(dayNumber(row.date))) continue;
     const key = groupKey(row.item);
     if (!key) continue;
     const list = groups.get(key) ?? [];
@@ -167,7 +189,7 @@ export function detectSubscriptions(
     const days = Array.from(new Set(list.map((row) => dayNumber(row.date))));
     let ours = cycleFromGaps(days);
     const needed = ours === 'yearly' ? 2 : 3;
-    if (ours && days.length < needed) ours = null;
+    if (ours && (days.length < needed || days.length !== list.length)) ours = null;
     const { steady, priceRise } = readAmounts(list.map((row) => row.moneyOut));
     if (!steady) ours = null;
 
@@ -194,6 +216,7 @@ export function detectSubscriptions(
       monthly: amount * PER_MONTH[cycle],
       firstSeen: list[0]?.date ?? lastSeen,
       lastSeen,
+      nextExpected: active ? nextCharge(list.map(row => row.date), cycle) : undefined,
       active,
       source: stream && ours ? 'both' : stream ? 'plaid' : 'penny',
       priceRise,

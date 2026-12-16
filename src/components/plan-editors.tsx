@@ -129,6 +129,11 @@ export function GoalEditorModal({
   onSave: () => void;
 }) {
   const theme = useTheme();
+  const target = parseDollars(draft?.target ?? '');
+  const current = parseDollars(draft?.current.trim() || '0');
+  const monthly = parseDollars(draft?.monthlyTarget.trim() || '0');
+  const validGoal = target > 0 && Number.isFinite(current) && Number.isFinite(monthly);
+  const validMonth = !draft?.targetDate && draft?.mode !== 'deadline' || validDay(draft?.targetDate + '-01');
   const update = (patch: Partial<GoalEditorDraft>) => {
     if (!draft) return;
     onChange({ ...draft, ...patch });
@@ -187,8 +192,11 @@ export function GoalEditorModal({
                   onPress={() => update({ mode: 'deadline' })}
                 />
               </View>
+              {(!validGoal || !validMonth) && <ThemedText type="small" themeColor="textSecondary">
+                {!validMonth ? 'Use YYYY-MM for the target month.' : 'Enter a positive goal amount. Saved and monthly amounts can be zero.'}
+              </ThemedText>}
               <View style={styles.addActions}>
-                <PillButton tone="primary" onPress={onSave}>Save goal</PillButton>
+                <PillButton tone="primary" disabled={!validGoal || !validMonth} onPress={onSave}>Save goal</PillButton>
                 <PillButton onPress={onClose}>Cancel</PillButton>
               </View>
             </ScrollView>

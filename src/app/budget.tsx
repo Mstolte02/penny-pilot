@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { GoalProgress } from '@/components/goal-progress';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -141,7 +142,7 @@ function shortMonth(month: string) {
 export default function PlanScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const params = useLocalSearchParams<{ addName?: string; addAmount?: string; tool?: string }>();
+  const params = useLocalSearchParams<{ addName?: string; addAmount?: string; tool?: string; goal?: string }>();
   const {
     spending: transactions,
     transactions: ledger,
@@ -193,6 +194,10 @@ export default function PlanScreen() {
   const [categoryName, setCategoryName] = useState('');
   const [horizon, setHorizon] = useState(24);
   const [selectedGoalId, setSelectedGoalId] = useState('home');
+  useFocusEffect(useCallback(() => {
+    setActive(params.tool === 'goals' ? 'goals' : 'budget');
+    if (params.tool === 'goals' && params.goal) setSelectedGoalId(params.goal);
+  }, [params.tool, params.goal]));
   const [goalEditor, setGoalEditor] = useState<GoalEditorDraft | null>(null);
   const [expenseEditor, setExpenseEditor] = useState<PlannedExpenseDraft | null>(null);
 
@@ -541,7 +546,7 @@ export default function PlanScreen() {
               ? `Need by ${formatMonth(selectedGoal.targetDate)} · on track${earlyBy > 0 ? ` and early by ${earlyBy} mo` : ''}`
               : `Need by ${formatMonth(selectedGoal.targetDate)} · behind by ${lateBy} mo`
           : actualMonth
-            ? `Expected by ${formatMonth(actualMonth)} · ${Math.round(progress * 100)}% of the way there`
+            ? `Expected by ${formatMonth(actualMonth)} · ${Math.floor(progress * 100)}% of the way there`
             : `${Math.round(progress * 100)}% there · arrives after this projection`,
     };
   }, [projection.points, selectedGoal]);
@@ -1021,7 +1026,7 @@ export default function PlanScreen() {
                 </ThemedText>
               </View>
             </View>
-            <ProgressBar value={goalSummary.progress} color={theme.info} />
+            {selectedGoal && <GoalProgress current={selectedGoal.current} target={selectedGoal.target} />}
             {goals.length > 1 ? (
               <View style={styles.chips}>
                 {goals.map((goalItem) => (

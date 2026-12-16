@@ -2,6 +2,16 @@
   "buildCommand": "node scripts/check-build-env.js && npx expo export --platform web",
   "outputDirectory": "dist",
   "framework": null,
+  "rewrites": [
+    { "source": "/setup", "destination": "/setup.html" },
+    { "source": "/auth/callback", "destination": "/auth/callback.html" },
+    { "source": "/auth", "destination": "/auth.html" },
+    { "source": "/budget", "destination": "/budget.html" },
+    { "source": "/transactions", "destination": "/transactions.html" },
+    { "source": "/logbook", "destination": "/logbook.html" },
+    { "source": "/afford", "destination": "/afford.html" },
+    { "source": "/hangar", "destination": "/hangar.html" }
+  ],
   "headers": [
     {
       "source": "/.well-known/apple-app-site-association",

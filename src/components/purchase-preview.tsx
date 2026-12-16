@@ -66,7 +66,7 @@ export function PurchasePreview({ plan }: { plan: ReturnType<typeof useDailyPlan
         </ThemedText>
       </Pressable>
       <ThemedText type="small" style={{ color: cream }}>
-        {check?.left == null ? 'Plan only. ' : ''}No spending logged.
+        {check?.left == null ? 'Plan only. ' : ''}Preview only.
       </ThemedText>
     </View>
   );

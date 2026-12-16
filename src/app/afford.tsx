@@ -2,6 +2,7 @@ import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
+import { useQuickEntry } from '@/components/quick-entry';
 import { FadeInUp } from '@/components/penny-motion';
 import {
   Card,
@@ -52,6 +53,13 @@ export default function AffordScreen() {
   const [label, setLabel] = useState('');
   const [ranAmount, setRanAmount] = useState<number | null>(null);
   const [spreadMonths, setSpreadMonths] = useState<SpreadMonths | null>(null);
+
+  const entry = useQuickEntry(() => {
+    setAmountText('');
+    setLabel('');
+    setRanAmount(null);
+    setSpreadMonths(null);
+  });
 
   useFocusEffect(useCallback(() => {
     const price = params.price;
@@ -151,6 +159,7 @@ export default function AffordScreen() {
           />
         ) : (
           <>
+        {entry.receipt}
         <FadeInUp>
           <Card style={styles.inputCard}>
             <ThemedText type="small" themeColor="textSecondary">
@@ -204,7 +213,7 @@ export default function AffordScreen() {
                   </ThemedText>
                   {label ? (
                     <ThemedText type="small" themeColor="textSecondary" numberOfLines={1}>
-                      {label} · {formatMoney(amount)}
+                      {label} · {formatMoney(amount, 2)}
                     </ThemedText>
                   ) : null}
                 </View>
@@ -235,6 +244,12 @@ export default function AffordScreen() {
                   </View>
                 ))}
               </View>
+              <PillButton onPress={() => entry.open(amount.toFixed(2), label.trim())}>
+                Already bought it? Log purchase
+              </PillButton>
+              <ThemedText type="small" themeColor="textSecondary">
+                Review the full price before saving. Skip this if your bank will import the charge.
+              </ThemedText>
               {evaluation.spread && !cashShort ? (
                 <SpreadItOptions
                   options={evaluation.spread}
@@ -256,6 +271,7 @@ export default function AffordScreen() {
           </>
         )}
       </ScrollView>
+      {entry.modal}
     </Screen>
   );
 }

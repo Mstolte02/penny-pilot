@@ -1,5 +1,6 @@
 import { parseSplit, type SplitDraft } from '@/domain/allocations';
-import { useState } from 'react';
+import { matchingPurchase, recentPurchases } from '@/domain/quick-entry';
+import { useMemo, useState } from 'react';
 import {
   Keyboard,
   KeyboardAvoidingView,
@@ -738,6 +739,7 @@ function SimilarReviewBody({
 
 export function TransactionEditorModal({
   draft,
+  ledger,
   options,
   embedded = false,
   bank = false,
@@ -748,6 +750,7 @@ export function TransactionEditorModal({
   onDelete,
 }: {
   draft: TransactionEditorDraft | null;
+  ledger?: StoredTransaction[];
   embedded?: boolean;
   bank?: boolean;
   refund?: boolean;
@@ -759,10 +762,14 @@ export function TransactionEditorModal({
 }) {
   const theme = useTheme();
   const manual = draft?.mode === 'manual';
+  const repeatDate = manual && !draft.id && draft.kind === 'expense' && !draft.reimbursement
+    && !draft.split && !draft.amount && !draft.merchantName && draft.category === 'Uncategorized' ? draft.date : null;
+  const recent = useMemo(() => ledger && repeatDate ? recentPurchases(ledger, repeatDate) : [], [ledger, repeatDate]);
+  const duplicate = ledger && draft ? matchingPurchase(ledger, draft) : null;
   const split = draft?.kind === 'expense' ? draft.split : undefined;
   const allocation = parseSplit(split, Number(draft?.amount), draft?.category ?? '');
   const splitLines = options.find(item => item.category === split?.category)?.subcategories ?? [];
-  const validAmount = /^\d*\.?\d{0,2}$/.test(draft?.amount.trim() ?? '') && Number.isFinite(Number(draft?.amount)) && Number(draft?.amount) > 0;
+  const validAmount = /^\d*\.?\d{0,2}$/.test(draft?.amount.trim() ?? '') && Number.isSafeInteger(Math.round(Number(draft?.amount) * 100)) && Number(draft?.amount) > 0;
   const subcategories = options.find(item => item.category === draft?.category)?.subcategories ?? [];
   const update = (patch: Partial<TransactionEditorDraft>) => {
     if (!draft) return;
@@ -794,6 +801,19 @@ export function TransactionEditorModal({
                 </View>
               </View>
 
+              {recent.length > 0 && <View style={{ gap: 6 }}>
+                <ThemedText type="smallBold">Repeat a recent purchase</ThemedText>
+                {recent.map(row => (
+                  <Pressable key={row.id} accessibilityRole="button" onPress={() => update({
+                    merchantName: row.item, category: row.category, subcategory: row.subcategory,
+                    amount: row.moneyOut.toFixed(2),
+                  })} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44,
+                    paddingHorizontal: 12, borderRadius: 10, backgroundColor: theme.background }}>
+                    <ThemedText type="smallBold" numberOfLines={1} style={{ flex: 1 }}>{row.item}</ThemedText>
+                    <ThemedText type="smallBold" themeColor="primary">{formatTransactionMoney(row.moneyOut)}  →</ThemedText>
+                  </Pressable>
+                ))}
+              </View>}
               {bank ? <View>
                 <ThemedText type="smallBold">{draft?.merchantName}</ThemedText>
                 <ThemedText type="small">{draft?.date} · {refund ? 'Refund ' : ''}{formatTransactionMoney(Number(draft?.amount))}</ThemedText>
@@ -874,17 +894,24 @@ export function TransactionEditorModal({
                 </View>
               ) : null}
 
+            </ScrollView>
+              {duplicate && <View accessibilityRole="alert" style={{ gap: 4 }}>
+                <ThemedText type="smallBold" themeColor="warning">Possible duplicate</ThemedText>
+                <ThemedText type="small">
+                  {formatTransactionMoney(duplicate.moneyOut)} at this merchant on {duplicate.date}
+                  {duplicate.source === 'bank' ? ' from your bank' : ''}. Save again only for a separate purchase.
+                </ThemedText>
+              </View>}
               <View style={styles.editorActions}>
                 {manual && (!validDay(draft.date) || (draft.amount !== '' && !validAmount)) &&
                   <ThemedText type="small" themeColor="danger">Use a valid date and a positive amount with up to two decimal places.</ThemedText>}
                 <PillButton tone="primary" disabled={manual && ((!!split && !allocation) || !validAmount || !validDay(draft.date))}
                   onPress={onSave}>
-                  Save
+                  {duplicate ? 'Save again' : 'Save'}
                 </PillButton>
                 <PillButton onPress={onClose}>Cancel</PillButton>
                 {onDelete ? <PillButton onPress={onDelete}>Delete</PillButton> : null}
               </View>
-            </ScrollView>
             </View>
         </View>
       </KeyboardAvoidingView>

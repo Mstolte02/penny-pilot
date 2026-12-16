@@ -12,6 +12,7 @@ import { notificationTemplates, SETUP_COMPLETE_KEY } from '@/constants/penny-voi
 import { NOTIFICATION_ASKED_KEY } from '@/domain/reminders';
 import { listUpcomingBills } from '@/domain/lifetime-utility';
 import { daysFrom, upcomingCosts } from '@/domain/daily-plan';
+import { useQuickEntry } from '@/components/quick-entry';
 import { PurchasePreview } from '@/components/purchase-preview';
 import { dailyReason, weekReview } from '@/domain/check-in';
 import { DailyBreakdown } from '@/components/daily-breakdown';
@@ -51,6 +52,7 @@ function unsureCount(
 
 export default function TodayScreen() {
   const router = useRouter();
+  const entry = useQuickEntry();
   const theme = useTheme();
   const {
     spending: transactions,
@@ -158,6 +160,7 @@ export default function TodayScreen() {
   return (
     <Screen eyebrow="Penny" title="Today" subtitle={view.monthName} showMenu>
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+        {entry.receipt}
         {askReminders ? (
           <Card>
             <ThemedText type="smallBold">Reminders</ThemedText>
@@ -221,7 +224,7 @@ export default function TodayScreen() {
           <View style={styles.heroActions}>
             <Pressable
               accessibilityRole="button"
-              onPress={() => router.push({ pathname: '/transactions', params: { add: '1' } })}
+              onPress={() => entry.open()}
               style={({ pressed }) => [styles.heroButton, { backgroundColor: theme.brass }, pressed && styles.pressed]}>
               <ThemedText type="smallBold" style={{ color: COCKPIT_NAVY }}>
                 Log a spend
@@ -391,6 +394,7 @@ export default function TodayScreen() {
           </ThemedText>
         </Pressable>
       </ScrollView>
+      {entry.modal}
       <PlannedExpenseModal
         draft={expenseDraft}
         onChange={setExpenseDraft}

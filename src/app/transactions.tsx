@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { parseSplit, splitDraft } from '@/domain/allocations';
+import { manualRow } from '@/domain/quick-entry';
+import { splitDraft } from '@/domain/allocations';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -472,31 +473,12 @@ export default function TransactionsScreen() {
 
   const saveEditor = () => {
     if (!editor) return;
-    const amount = Math.abs(Number(editor.amount.replace(/[^0-9.]/g, '')) || 0);
     const merchantName = editor.merchantName.trim() || 'Untitled transaction';
     const category = editor.category.trim() || 'Uncategorized';
 
     if (editor.mode === 'manual') {
-      const isExpense = editor.kind === 'expense';
-      const isTransfer = editor.kind === 'transfer';
-      const credit = isExpense && editor.reimbursement;
-      const split = isExpense && !credit ? parseSplit(editor.split, amount, category) : undefined;
-      if (editor.split && !split) return;
-      const next: StoredTransaction = {
-        split,
-        ...(split && { singleEntry: true, categorySource: 'user' as const }),
-        id: editor.id ?? `manual-${Date.now()}`,
-        date: editor.date || todayLocal(),
-        item: merchantName,
-        moneyIn: isExpense || isTransfer ? 0 : amount,
-        moneyOut: credit ? -amount : isExpense || isTransfer ? amount : 0,
-        amount: credit ? amount : isExpense || isTransfer ? -amount : amount,
-        category: isTransfer ? 'Transfers' : isExpense ? category : 'Income',
-        subcategory: isTransfer ? 'Transfers' : isExpense ? editor.subcategory ?? null : null,
-        type: isTransfer ? 'transfer' : isExpense ? 'expense' : 'income',
-        source: 'manual',
-        needsReview: false,
-      };
+      const next = manualRow(editor, editor.id ?? 'manual-' + Date.now());
+      if (!next) return;
       if (editor.id) {
         updateTransaction(editor.id, next);
       } else {
@@ -1130,6 +1112,7 @@ export default function TransactionsScreen() {
       />
       <TransactionEditorModal
         draft={editor}
+        ledger={storeTransactions}
         options={categoryOptions}
         onChange={setEditor}
         onClose={() => setEditor(null)}

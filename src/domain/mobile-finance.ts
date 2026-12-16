@@ -137,6 +137,8 @@ export type SafeToSpend = {
   month: string;
   flexBudget: number;
   flexSpent: number;
+  todaySpent: number;
+  appliedSetAside: number;
   /** Monthly amount held back for yearly and planned one-time costs. */
   setAside: number;
   remaining: number;
@@ -222,8 +224,9 @@ export function safeToSpendToday(
   };
 
   const thisMonth = transactions.filter((transaction) => monthKey(transaction.date) === month);
-  const flexSpent = thisMonth
-    .filter(isFlexible)
+  const flexible = thisMonth.filter(isFlexible);
+  const todaySpent = flexible.filter(row => row.date === today).reduce((sum, row) => sum + row.moneyOut, 0);
+  const flexSpent = flexible
     .reduce((sum, transaction) => sum + transaction.moneyOut, 0);
   const rawSetAside = Number(settings.monthlySetAside ?? 0);
   const setAside = Number.isFinite(rawSetAside) ? Math.max(0, rawSetAside) : 0;
@@ -247,6 +250,8 @@ export function safeToSpendToday(
     month,
     flexBudget,
     flexSpent,
+    todaySpent,
+    appliedSetAside: setAside * share,
     setAside,
     remaining,
     daysLeft,
@@ -306,9 +311,10 @@ export function monthlySpend(transactions: MobileTransaction[]) {
 
     const month = monthKey(transaction.date);
     const row = rows.get(month) ?? { month, total: 0, byCategory: {} };
-    row.total += transaction.moneyOut;
-    row.byCategory[transaction.category] =
-      (row.byCategory[transaction.category] ?? 0) + transaction.moneyOut;
+    const cents = Math.round(transaction.moneyOut * 100);
+    row.total = (Math.round(row.total * 100) + cents) / 100;
+    const previous = row.byCategory[transaction.category] ?? 0;
+    row.byCategory[transaction.category] = (Math.round(previous * 100) + cents) / 100;
     rows.set(month, row);
   }
 

@@ -47,7 +47,7 @@ export default function AffordScreen() {
   const theme = useTheme();
   const params = useLocalSearchParams<{ mode?: string; price?: string }>();
   const mode = params.mode === 'extra' ? 'extra' : 'purchase';
-  const { transactions, planLines, goals, lifeProfile, bankAccounts } = useFinance();
+  const { spending: transactions, planLines, goals, lifeProfile, bankAccounts } = useFinance();
   const [amountText, setAmountText] = useState('');
   const [label, setLabel] = useState('');
   const [ranAmount, setRanAmount] = useState<number | null>(null);

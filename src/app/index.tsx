@@ -13,6 +13,7 @@ import { NOTIFICATION_ASKED_KEY } from '@/domain/reminders';
 import { listUpcomingBills } from '@/domain/lifetime-utility';
 import { daysFrom, upcomingCosts } from '@/domain/daily-plan';
 import { PurchasePreview } from '@/components/purchase-preview';
+import { dailyReason, weekReview } from '@/domain/check-in';
 import { DailyBreakdown } from '@/components/daily-breakdown';
 import { daysInMonthOf, formatMoney } from '@/domain/mobile-finance';
 import { pennyInsights } from '@/domain/penny-insights';
@@ -52,7 +53,8 @@ export default function TodayScreen() {
   const router = useRouter();
   const theme = useTheme();
   const {
-    transactions,
+    spending: transactions,
+    transactions: ledger,
     planLines,
     setPlannedExpenses,
     resolvedReviewIds,
@@ -96,7 +98,7 @@ export default function TodayScreen() {
   const view = {
     ...numbers,
     monthName: now.toLocaleDateString('en-US', { month: 'long' }),
-    unsure: unsureCount(transactions, resolvedReviewIds),
+    unsure: unsureCount(ledger, resolvedReviewIds),
     note: gentleNote(transactions, now),
   };
 
@@ -114,6 +116,8 @@ export default function TodayScreen() {
 
   useEffect(() => { void schedule(); }, [schedule]);
 
+  const [weeklyOpen, setWeeklyOpen] = useState(false);
+  const weekly = useMemo(() => weekReview(transactions, now), [transactions, now]);
   const overBy = view.safe.remaining < 0 ? Math.abs(view.safe.remaining) : 0;
   const fuel = view.safe.flexBudget > 0 ? Math.min(1, Math.max(0, view.safe.remaining / view.safe.flexBudget)) : 0;
   const todayDate = now.getDate();
@@ -235,7 +239,13 @@ export default function TodayScreen() {
           <PurchasePreview plan={numbers} />
         </View>
 
-        {details ? <DailyBreakdown plan={numbers} /> : (
+        {details ? <>
+          <Card>
+            <ThemedText type="smallBold">Why this amount?</ThemedText>
+            <ThemedText type="small">{dailyReason(view.safe, check)}</ThemedText>
+          </Card>
+          <DailyBreakdown plan={numbers} />
+        </> : (
           <Pressable accessibilityRole="button" onPress={() => setDetails(true)} style={{ paddingVertical: 5 }}>
             <ThemedText type="smallBold" themeColor="primary" style={styles.center}>
               {check ? check.left == null ? 'Preview payday with a checking balance' : 'See what’s due before payday'
@@ -289,6 +299,30 @@ export default function TodayScreen() {
             </Pressable>
           ) : null}
         </View>
+
+        {weekly.current.length > 0 && <Card>
+          <Pressable accessibilityRole="button" accessibilityState={{ expanded: weeklyOpen }}
+            onPress={() => setWeeklyOpen(open => !open)}>
+            <ThemedText type="smallBold" themeColor="primary">Weekly check-in  {weeklyOpen ? '▴' : '▾'}</ThemedText>
+            <ThemedText type="section">{formatMoney(weekly.total, 2)} over the last 7 days</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {weekly.difference == null ? 'Includes credits. Tap for categories.'
+                : Math.abs(weekly.difference) < 0.005 ? 'Same spending as the previous 7 days.'
+                : formatMoney(Math.abs(weekly.difference), 2) + (weekly.difference > 0 ? ' more' : ' less') + ' than the previous 7 days.'}
+            </ThemedText>
+          </Pressable>
+          {weeklyOpen && <>
+            {weekly.current.map(row => <View key={row.name} style={styles.timelineRow}>
+              <ThemedText type="small" style={styles.flex}>{row.name}</ThemedText>
+              <ThemedText type="smallBold">{formatMoney(row.value, 2)}</ThemedText>
+            </View>)}
+            <ThemedText type="small">{weekBills.length ? formatMoney(weekBills.reduce((sum, bill) => sum + bill.amount, 0), 2)
+              + ' in scheduled bills over the next 7 days.' : 'No unpaid bills scheduled for the next 7 days.'}</ThemedText>
+            <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/transactions', params: { week: '1' } })}>
+              <ThemedText type="smallBold" themeColor="primary">Review charges →</ThemedText>
+            </Pressable>
+          </>}
+        </Card>}
 
         {weekBills.length > 0 ? (
           <View style={[styles.timeline, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>

@@ -3,7 +3,9 @@ import { Modal, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-na
 
 import { PillButton } from '@/components/penny-ui';
 import { ThemedText } from '@/components/themed-text';
-import { formatTransactionMoney, type CategoryOption } from '@/components/transaction-review';
+import { reportDraft, reportCorrection } from '@/domain/report-edit';
+import { useFinance } from '@/services/finance-store';
+import { TransactionEditorModal, type TransactionEditorDraft, formatTransactionMoney, type CategoryOption } from '@/components/transaction-review';
 import { Radius, Spacing } from '@/constants/theme';
 import { choiceLabel, groupKey } from '@/domain/review-groups';
 import { useTheme } from '@/hooks/use-theme';
@@ -50,7 +52,7 @@ export function categoryPatch(row: StoredTransaction, choice: MerchantChoice): P
 export function sameMerchantRows(row: StoredTransaction, transactions: StoredTransaction[]) {
   const key = groupKey(row.item);
   return transactions.filter(
-    (candidate) => candidate.id !== row.id && candidate.source !== 'sample' && groupKey(candidate.item) === key
+    (candidate) => candidate.id !== row.id && !candidate.split && candidate.source !== 'sample' && groupKey(candidate.item) === key
   );
 }
 
@@ -98,6 +100,9 @@ function CategoryEditBody({
   onSave: (rows: StoredTransaction[], choice: MerchantChoice) => void;
 }) {
   const theme = useTheme();
+  const { updateTransaction, transactions: ledger } = useFinance();
+  const original = ledger.find(row => row.id === transaction.id) ?? transaction;
+  const [draft, setDraft] = useState<TransactionEditorDraft | null>(() => original.split ? reportDraft(original) : null);
   const [choice, setChoice] = useState<MerchantChoice>({
     category: transaction.category,
     subcategory: transaction.subcategory,
@@ -115,6 +120,15 @@ function CategoryEditBody({
     [categoryOptions]
   );
   const current = choiceLabel(choice);
+  const credit = original.amount > 0;
+  if (draft) return <TransactionEditorModal embedded bank={original.source === 'bank'} refund={credit}
+    draft={draft} options={categoryOptions} onClose={onClose} onChange={setDraft}
+    onSave={() => {
+      const patch = reportCorrection(original, draft);
+      if (!patch) return;
+      updateTransaction(original.id, patch);
+      onClose();
+    }} />;
 
   return (
     <View style={styles.overlay}>
@@ -133,6 +147,14 @@ function CategoryEditBody({
           </Pressable>
         </View>
 
+        {(original.type === 'expense' || (original.source === 'bank' && credit)) &&
+          <PillButton onPress={() => setDraft({
+            ...reportDraft(original), kind: 'expense',
+            ...(original.type !== 'expense' && { category: 'Uncategorized', subcategory: null }),
+            ...(!credit && !original.split && { split: { amount: '', category: '', subcategory: null } }),
+          })}>
+            {credit ? 'Review as reimbursement' : 'Split purchase'}
+          </PillButton>}
         <ScrollView style={[styles.list, { borderColor: theme.border }]} nestedScrollEnabled>
           {choices.map((option) => {
             const label = choiceLabel(option);

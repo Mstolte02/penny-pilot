@@ -36,6 +36,17 @@ function row(patch: Partial<BankFeedRow> & Pick<BankFeedRow, 'id'>): BankFeedRow
 }
 
 describe('bank feed mapping', () => {
+  test('split and reimbursement survive refreshing original bank amounts', () => {
+    const feed = [row({ id: 'spend' }), row({ id: 'credit', kind: 'income', amount: 10 })];
+    const [charge, credit] = buildBankTransactions(feed, [], [], () => null);
+    const split = { category: 'Travel', subcategory: null, amount: 10 };
+    const edited = [charge, credit].map(entry => ({ ...entry, singleEntry: true, categorySource: 'user' as const,
+      category: 'Food', type: 'expense' as const, split: entry === charge ? split : undefined }));
+    const refreshed = buildBankTransactions(feed, edited, [], () => null);
+    expect(refreshed[0]).toMatchObject({ split, moneyOut: 42.5 });
+    expect(refreshed[1]).toMatchObject({ moneyOut: -10, moneyIn: 0 });
+  });
+
   test('a one-off report correction survives sync without teaching a rule for other charges', () => {
     const feed = [row({ id: '1' }), row({ id: '2' })];
     const original = buildBankTransactions(feed, [], [groceries], () => null);

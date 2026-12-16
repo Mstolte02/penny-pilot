@@ -1,3 +1,4 @@
+import { parseSplit, type SplitDraft } from '@/domain/allocations';
 import { useState } from 'react';
 import {
   Keyboard,
@@ -50,6 +51,8 @@ const confidenceDisplay: Record<
 };
 
 export type TransactionEditorDraft = {
+  split?: SplitDraft;
+  reimbursement?: boolean;
   mode: 'manual' | 'feed';
   title: string;
   id?: string;
@@ -586,6 +589,7 @@ function CategorySelector({
     <View style={styles.editorField}>
       <ThemedText type="smallBold">{label}</ThemedText>
       <Pressable
+        accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ expanded: open }}
         onPress={() => setOpen((current) => !current)}
         style={[
           styles.dropdownButton,
@@ -755,6 +759,9 @@ export function TransactionEditorModal({
 }) {
   const theme = useTheme();
   const manual = draft?.mode === 'manual';
+  const split = draft?.kind === 'expense' ? draft.split : undefined;
+  const allocation = parseSplit(split, Number(draft?.amount), draft?.category ?? '');
+  const splitLines = options.find(item => item.category === split?.category)?.subcategories ?? [];
   const validAmount = /^\d*\.?\d{0,2}$/.test(draft?.amount.trim() ?? '') && Number.isFinite(Number(draft?.amount)) && Number(draft?.amount) > 0;
   const subcategories = options.find(item => item.category === draft?.category)?.subcategories ?? [];
   const update = (patch: Partial<TransactionEditorDraft>) => {
@@ -819,24 +826,50 @@ export function TransactionEditorModal({
                   }} />
                 {(subcategories.length > 1 || (embedded && subcategories.length === 1)) && <CategorySelector label="Budget line" value={draft.subcategory ?? ''}
                   options={subcategories} onChange={subcategory => update({ subcategory })} />}
+                {!refund && !draft.reimbursement && (
+                  <ToggleChip label={split ? 'Remove split' : 'Split purchase'} selected={!!split}
+                    onPress={() => update({ split: split ? undefined : { category: '', amount: '', subcategory: null } })} />
+                )}
+                {split && <>
+                  <EditorField label="Amount for second category" value={split.amount} keyboardType="decimal-pad"
+                    onChangeText={amount => update({ split: { ...split, amount } })} />
+                  <CategorySelector label="Second category" value={split.category}
+                    options={options.map(item => item.category).filter(name => ![draft.category, 'Income', 'Transfers', 'Uncategorized'].includes(name))}
+                    onChange={category => {
+                      const lines = options.find(item => item.category === category)?.subcategories ?? [];
+                      update({ split: { ...split, category, subcategory: lines.length === 1 ? lines[0] : null } });
+                    }} />
+                  {splitLines.length > 1 && <CategorySelector label="Second budget line" value={split.subcategory ?? ''}
+                    options={splitLines} onChange={subcategory => update({ split: { ...split, subcategory } })} />}
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {allocation ? draft.category + ' keeps ' + formatTransactionMoney(Number(draft.amount) - allocation.amount)
+                      : 'Choose a different category and enter an amount between zero and the purchase total.'}
+                  </ThemedText>
+                </>}
+                {draft.reimbursement && <ThemedText type="small" themeColor="textSecondary">
+                  Enter only money already received. This reduces spending in this category. Skip it if the credit is already recorded.
+                </ThemedText>}
               </> : !manual ? <EditorField label="Category" value={draft?.category ?? ''}
                 onChangeText={category => update({ category })} /> : null}
               {draft?.mode === 'manual' ? (
                 <View style={styles.importActions}>
                   <ToggleChip
                     label={refund ? 'Refund' : 'Expense'}
-                    selected={draft.kind === 'expense'}
-                    onPress={() => update({ kind: 'expense', ...(draft.kind !== 'expense' ? { category: 'Uncategorized', subcategory: null } : {}) })}
+                    selected={draft.kind === 'expense' && !draft.reimbursement}
+                    onPress={() => update({ kind: 'expense', reimbursement: false, ...(draft.kind !== 'expense' ? { category: 'Uncategorized', subcategory: null } : {}) })}
                   />
+                  {!embedded && !bank && <ToggleChip label="Reimbursement" selected={!!draft.reimbursement}
+                    onPress={() => update({ reimbursement: true, kind: 'expense', split: undefined,
+                      ...(draft.kind !== 'expense' ? { category: 'Uncategorized', subcategory: null } : {}) })} />}
                   {(!bank || refund) && <ToggleChip
                     label="Income"
                     selected={draft.kind === 'income'}
-                    onPress={() => update({ kind: 'income' })}
+                    onPress={() => update({ kind: 'income', reimbursement: false, split: undefined })}
                   />}
                   <ToggleChip
                     label="Transfer"
                     selected={draft.kind === 'transfer'}
-                    onPress={() => update({ kind: 'transfer', category: 'Transfers' })}
+                    onPress={() => update({ kind: 'transfer', reimbursement: false, split: undefined, category: 'Transfers' })}
                   />
                 </View>
               ) : null}
@@ -844,7 +877,7 @@ export function TransactionEditorModal({
               <View style={styles.editorActions}>
                 {manual && (!validDay(draft.date) || (draft.amount !== '' && !validAmount)) &&
                   <ThemedText type="small" themeColor="danger">Use a valid date and a positive amount with up to two decimal places.</ThemedText>}
-                <PillButton tone="primary" disabled={manual && (!validAmount || !validDay(draft.date))}
+                <PillButton tone="primary" disabled={manual && ((!!split && !allocation) || !validAmount || !validDay(draft.date))}
                   onPress={onSave}>
                   Save
                 </PillButton>

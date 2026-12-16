@@ -87,8 +87,21 @@ function isSteady(amounts: number[]) {
   return mean > 0 && (Math.max(...amounts) - Math.min(...amounts)) / mean < 0.1;
 }
 
+export function annualIncrease(subscription: Pick<Subscription, 'cycle' | 'priceRise'>) {
+  const rise = subscription.priceRise;
+  return rise ? Math.round((rise.to - rise.from) * PER_MONTH[subscription.cycle] * 1200) / 100 : 0;
+}
+
 /** Steady, or steady before and after one price rise. */
 function readAmounts(amounts: number[]): { steady: boolean; priceRise: Subscription['priceRise'] } {
+  // A small step can fit inside normal variation. Require two identical charges on both sides.
+  for (let cut = amounts.length - 2; cut >= 2; cut--) {
+    const from = amounts[cut - 1];
+    const to = amounts[cut];
+    if (to > from && to <= from * 1.6 && amounts[cut - 2] === from && amounts.slice(cut).every(n => n === to)) {
+      return { steady: true, priceRise: { from, to } };
+    }
+  }
   if (isSteady(amounts)) return { steady: true, priceRise: null };
   for (let cut = 1; cut < amounts.length; cut += 1) {
     const before = amounts.slice(0, cut);

@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { buildCategoryOptions } from '@/components/category-edit-sheet';
 import { TransactionEditorModal, type TransactionEditorDraft } from '@/components/transaction-review';
+import { biggestChange } from '@/domain/check-in';
 import { reportCorrection, reportDraft } from '@/domain/report-edit';
 import { useCallback, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -85,14 +86,14 @@ type DrillCategory = { name: string; value: number; color: string; subs: DrillSu
 
 export default function LogbookScreen() {
   const theme = useTheme();
-  const { transactions, planLines, goals, bankAccounts, lifeProfile, updateTransaction } = useFinance();
+  const { spending: transactions, transactions: ledger, planLines, goals, bankAccounts, lifeProfile, updateTransaction } = useFinance();
   const { tab } = useLocalSearchParams<{ tab?: string }>();
   const [active, setActive] = useState(tab === 'networth' ? 'networth' : 'report');
   const [weekly, setWeekly] = useState(100);
   const [todaysDollars, setTodaysDollars] = useState(false);
   const [sheet, setSheet] = useState<'months' | 'trend' | 'breakdown' | null>(null);
   const [editor, setEditor] = useState<TransactionEditorDraft | null>(null);
-  const editing = editor ? transactions.find(row => row.id === editor.id) : null;
+  const editing = editor ? ledger.find(row => row.id === editor.id) : null;
   const options = useMemo(() => buildCategoryOptions(planLines, transactions), [planLines, transactions]);
   const [notice, setNotice] = useState('');
   const [openCategory, setOpenCategory] = useState<string | null>(null);
@@ -362,6 +363,10 @@ export default function LogbookScreen() {
   const prior = transactions.filter(row => row.date.startsWith(previous) && Number(row.date.slice(8, 10)) <= cutoff);
   const difference = report.spendM - prior.reduce((sum, row) => sum + (row.type === 'expense' ? row.moneyOut : 0), 0);
   const largest = report.categories[0];
+  const change = biggestChange(report.categories, prior);
+  const [recapMonth, setRecapMonth] = useState<string | null>(null);
+  const reviewCategory = report.categories.find(row => row.name === 'Uncategorized')
+    ?? report.categories.find(row => row.name === change?.name) ?? largest;
   const netUp = report.netM >= 0;
 
   // Full amounts, never abbreviated: size the row off its longest value so all
@@ -440,6 +445,28 @@ export default function LogbookScreen() {
               <Ionicons name="arrow-forward" size={18} color={theme.primary} />
             </Pressable> : <ThemedText type="small" themeColor="textSecondary">Log a purchase or import charges to see your breakdown.</ThemedText>}
           </Card>
+          {largest && <Card>
+            <Pressable accessibilityRole="button" accessibilityState={{ expanded: recapMonth === month }}
+              onPress={() => setRecapMonth(recapMonth === month ? null : month)}>
+              <ThemedText type="smallBold" themeColor="primary">{monthName} {samePeriod ? 'so far' : 'recap'}  {recapMonth === month ? '▴' : '▾'}</ThemedText>
+              <ThemedText type="section">{largest.name} · {formatMoney(largest.value, 2)}</ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">Largest category by net spending. Tap for a guided review.</ThemedText>
+            </Pressable>
+            {recapMonth === month && <>
+              <ThemedText type="smallBold">1. Check the balance</ThemedText>
+              <ThemedText type="small">{report.incomeM === 0 ? 'No income recorded. Add it to compare spending with earnings.'
+                : formatMoney(Math.abs(report.netM), 2) + (netUp ? ' left after spending.' : ' spent beyond recorded income.')}</ThemedText>
+              <ThemedText type="smallBold">2. See what changed</ThemedText>
+              <ThemedText type="small">{change ? change.name + ' changed most, ' + formatMoney(Math.abs(change.delta), 2)
+                + (change.delta > 0 ? ' higher' : ' lower') + ' than ' + shortMonth(previous) + (samePeriod ? ' through day ' + cutoff : '') + '.'
+                : prior.some(row => row.type === 'expense') ? 'Category totals stayed steady.' : 'No previous spending recorded for comparison.'}</ThemedText>
+              <ThemedText type="smallBold">3. Check the charges</ThemedText>
+              <ThemedText type="small">Look for missing credits or purchases that belong in two categories.</ThemedText>
+              <Pressable accessibilityRole="button" onPress={() => showMonth(month, reviewCategory.name)}>
+                <ThemedText type="smallBold" themeColor="primary">Review {reviewCategory.name} →</ThemedText>
+              </Pressable>
+            </>}
+          </Card>}
           <FadeInUp delay={60}>
             <Card>
               <View style={styles.drillSheetHead}>
@@ -557,7 +584,7 @@ export default function LogbookScreen() {
                               <Pressable key={txn.id} accessibilityRole="button"
                                 accessibilityLabel={`Edit ${txn.item}, ${dayOfMonthLabel(txn.date)}, ${formatMoney(txn.amount, 2)}`}
                                 onPress={() => {
-                                  const row = transactions.find(entry => entry.id === txn.id);
+                                  const row = ledger.find(entry => entry.id === txn.id);
                                   if (row) setEditor(reportDraft(row));
                                 }}
                                 style={({ pressed }) => [styles.drillTxnRow, {

@@ -8,13 +8,14 @@ function csvField(value: string) {
 }
 
 export function transactionsCsv(rows: StoredTransaction[]) {
-  const lines = ['Date,Merchant,Amount,Type,Category,Budget line,Source,Pending'];
+  const lines = ['Date,Merchant,Amount,Type,Category,Budget line,Source,Pending,Split category,Split line,Split amount'];
   for (const row of rows) {
     if (row.source === 'sample') continue;
     lines.push([
       csvField(row.date), csvField(row.item), row.amount.toFixed(2), csvField(row.type),
       csvField(row.category), csvField(row.subcategory ?? ''), csvField(row.source),
-      row.pending ? 'Yes' : 'No',
+      row.pending ? 'Yes' : 'No', csvField(row.split?.category ?? ''), csvField(row.split?.subcategory ?? ''),
+      row.split?.amount.toFixed(2) ?? '',
     ].join(','));
   }
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
@@ -30,7 +31,7 @@ export function financialJson(data: ExportData) {
     transactions: transactions.filter(row => row.source !== 'sample').map(row => ({
       date: row.date, merchant: row.item, amount: row.amount, type: row.type,
       category: row.category, subcategory: row.subcategory, source: row.source,
-      pending: !!row.pending, needsReview: !!row.needsReview,
+      split: row.split, pending: !!row.pending, needsReview: !!row.needsReview,
     })),
     planLines, goals, plannedExpenses, adjustments, lifeProfile, cancelFlags,
     accounts: bankAccounts.map(({ name, kind, currentBalance, availableBalance, isoCurrencyCode, hidden }) =>

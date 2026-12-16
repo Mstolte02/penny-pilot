@@ -22,6 +22,7 @@ import {
   type SetAsideItem,
 } from '@/domain/set-aside';
 import type { RecurringStream } from '@/domain/suggested-budget';
+import { spendingRows } from '@/domain/allocations';
 import { useFinance, planFromLines, type PlanLine } from '@/services/finance-store';
 
 /**
@@ -64,7 +65,8 @@ export function computeSafeToSpend(input: SafeToSpendInput): SafeToSpendView {
   );
   const off = new Set(input.setAsideOff);
   const setAsideMonthly = monthlySetAsideTotal(setAsides, off);
-  const safe = safeToSpendToday(planFromLines(input.planLines), input.transactions, now, {
+  const spending = spendingRows(input.transactions);
+  const safe = safeToSpendToday(planFromLines(input.planLines), spending, now, {
     monthlySetAside: setAsideMonthly,
     manualStart: input.manualStart,
     setAsideMerchants: setAsideMerchants(setAsides, off),
@@ -79,7 +81,7 @@ export function computeSafeToSpend(input: SafeToSpendInput): SafeToSpendView {
   const spent = thisMonth
     .filter((row) => row.type === 'expense')
     .reduce((sum, row) => sum + row.moneyOut, 0);
-  const billsToGo = billsForMonth(input.planLines, input.transactions, now)
+  const billsToGo = billsForMonth(input.planLines, spending, now)
     .filter((bill) => !bill.paid)
     .reduce((sum, bill) => sum + bill.amount, 0);
 
@@ -135,7 +137,7 @@ export function usePlanClock() {
 }
 
 export function useDailyPlan() {
-  const { planLines, transactions, recurringStreams, plannedExpenses, lifeProfile, bankAccounts, bankSync } = useFinance();
+  const { planLines, transactions, spending, recurringStreams, plannedExpenses, lifeProfile, bankAccounts, bankSync } = useFinance();
   const setAsideOff = useSetAsideOff();
   const now = usePlanClock();
   return useMemo(() => {
@@ -143,7 +145,7 @@ export function useDailyPlan() {
       setAsideOff, manualStart: lifeProfile.manualStart, expectedMonthlyIncome: lifeProfile.monthlyTakeHome, now });
     const last = bankSync.lastSyncedAt;
     const cash = checkingAvailable(bankAccounts, bankSync.status === 'done' ? last : null, now);
-    const check = paydayPlan(now, lifeProfile.nextPayday, cash, planLines, transactions, numbers.setAsideMonthly);
+    const check = paydayPlan(now, lifeProfile.nextPayday, cash, planLines, spending, numbers.setAsideMonthly);
     const { safe } = numbers;
     const daily = dailyLimit(safe.remaining, safe.daysLeft, check);
     const time = last ? new Date(last).toLocaleString('en-US', {
@@ -155,5 +157,5 @@ export function useDailyPlan() {
       : bankAccounts.length || transactions.some(t => t.source === 'bank') ? 'Bank update unconfirmed'
       : 'Based on your entries';
     return { ...numbers, check, daily, cash, syncLabel, now };
-  }, [now, lifeProfile, planLines, transactions, recurringStreams, plannedExpenses, setAsideOff, bankAccounts, bankSync]);
+  }, [now, lifeProfile, planLines, transactions, spending, recurringStreams, plannedExpenses, setAsideOff, bankAccounts, bankSync]);
 }

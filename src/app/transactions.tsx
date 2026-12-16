@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { parseSplit, splitDraft } from '@/domain/allocations';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -42,7 +43,7 @@ import { BatchReviewModal, type FiledSnapshot } from '@/components/batch-review'
 import { BillsBoard } from '@/components/bills-board';
 import { ChargeHistorySheet, type ChargeHistory } from '@/components/charge-history-sheet';
 import { groupKey } from '@/domain/review-groups';
-import { detectSubscriptions } from '@/domain/subscriptions';
+import { annualIncrease, detectSubscriptions } from '@/domain/subscriptions';
 import { buildCategoryOptions, categoryPatch, CategoryEditSheet } from '@/components/category-edit-sheet';
 import { FadeInUp } from '@/components/penny-motion';
 import { ThemedText } from '@/components/themed-text';
@@ -183,9 +184,10 @@ function isLocalReviewNeeded(transaction: StoredTransaction) {
 export default function TransactionsScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const params = useLocalSearchParams<{ review?: string; add?: string }>();
+  const params = useLocalSearchParams<{ review?: string; add?: string; week?: string }>();
   const {
     transactions: storeTransactions,
+    spending,
     planLines,
     setPlanLines,
     addTransactions,
@@ -226,6 +228,7 @@ export default function TransactionsScreen() {
   const [similarReview, setSimilarReview] = useState<SimilarReviewState>(null);
   const [showHistoricalSubscriptions, setShowHistoricalSubscriptions] = useState(false);
   const [showFormatHelp, setShowFormatHelp] = useState(false);
+  const [weekOnly, setWeekOnly] = useState(false);
   const [showRecent, setShowRecent] = useState(false);
 
   const now = usePlanClock();
@@ -254,6 +257,7 @@ export default function TransactionsScreen() {
     });
   }, [storeTransactions, planLines, recurringStreams]);
   const activeSubscriptions = subscriptions.filter((subscription) => subscription.active);
+  const increases = activeSubscriptions.filter(item => item.priceRise);
   const historicalSubscriptions = subscriptions.filter((subscription) => !subscription.active);
   const visibleSubscriptions = showHistoricalSubscriptions ? historicalSubscriptions : activeSubscriptions;
   const monthlyBurn = activeSubscriptions.reduce((sum, subscription) => sum + subscription.monthly, 0);
@@ -292,7 +296,7 @@ export default function TransactionsScreen() {
       note: cancelFlags[subscription.id]
         ? 'You flagged this to cancel'
         : subscription.priceRise
-          ? `Price went up: ${formatMoney(subscription.priceRise.from)} to ${formatMoney(subscription.priceRise.to)}`
+          ? `Price went up: ${formatMoney(subscription.priceRise.from, 2)} to ${formatMoney(subscription.priceRise.to, 2)}`
           : 'Not in your budget yet',
     }));
   const categoryOptions = useMemo(
@@ -313,6 +317,11 @@ export default function TransactionsScreen() {
         .sort((a, b) => b.date.localeCompare(a.date)),
     [storeTransactions]
   );
+
+  const weekStart = daysFrom(now, -6);
+  const recentEntries = weekOnly
+    ? userEntries.filter(row => row.type === 'expense' && row.date >= weekStart && row.date <= todayLocal(now))
+    : userEntries.slice(0, 40);
 
   const localReviewItems = useMemo(
     () =>
@@ -412,8 +421,13 @@ export default function TransactionsScreen() {
   }, [loadFeed]);
 
   useEffect(() => {
-    if (params.review !== '1' && params.add !== '1') return;
+    if (params.review !== '1' && params.add !== '1' && params.week !== '1') return;
     const timeout = setTimeout(() => {
+      setWeekOnly(params.week === '1');
+      if (params.week === '1') {
+        setActive('feed');
+        setShowRecent(true);
+      }
       if (params.review === '1') {
         setActive('feed');
         setBatchReviewOpen(true);
@@ -430,16 +444,18 @@ export default function TransactionsScreen() {
           kind: 'expense',
         });
       }
-      router.setParams({ add: '', review: '' });
+      router.setParams({ add: '', review: '', week: '' });
     }, 0);
     return () => clearTimeout(timeout);
-  }, [params.add, params.review, router]);
+  }, [params.add, params.review, params.week, router]);
 
   const openManualEditor = (transaction?: StoredTransaction) => {
     setEditor({
       mode: 'manual',
       title: transaction ? 'Edit entry' : 'Add manual transaction',
       id: transaction?.id,
+      split: splitDraft(transaction?.split),
+      reimbursement: (transaction?.moneyOut ?? 0) < 0,
       date: transaction?.date ?? todayLocal(),
       merchantName: transaction?.item ?? '',
       category: transaction?.category ?? 'Uncategorized',
@@ -463,13 +479,18 @@ export default function TransactionsScreen() {
     if (editor.mode === 'manual') {
       const isExpense = editor.kind === 'expense';
       const isTransfer = editor.kind === 'transfer';
+      const credit = isExpense && editor.reimbursement;
+      const split = isExpense && !credit ? parseSplit(editor.split, amount, category) : undefined;
+      if (editor.split && !split) return;
       const next: StoredTransaction = {
+        split,
+        ...(split && { singleEntry: true, categorySource: 'user' as const }),
         id: editor.id ?? `manual-${Date.now()}`,
         date: editor.date || todayLocal(),
         item: merchantName,
         moneyIn: isExpense || isTransfer ? 0 : amount,
-        moneyOut: isExpense || isTransfer ? amount : 0,
-        amount: isExpense || isTransfer ? -amount : amount,
+        moneyOut: credit ? -amount : isExpense || isTransfer ? amount : 0,
+        amount: credit ? amount : isExpense || isTransfer ? -amount : amount,
         category: isTransfer ? 'Transfers' : isExpense ? category : 'Income',
         subcategory: isTransfer ? 'Transfers' : isExpense ? editor.subcategory ?? null : null,
         type: isTransfer ? 'transfer' : isExpense ? 'expense' : 'income',
@@ -799,14 +820,15 @@ export default function TransactionsScreen() {
                     onPress={() => setShowRecent((value) => !value)}
                     style={styles.disclosureRow}>
                     <ThemedText type="smallBold" style={{ color: theme.secondary }}>
-                      Recent entries ({userEntries.length})
+                      {weekOnly ? 'Last 7 days (' + recentEntries.length + ')' : 'Recent entries (' + userEntries.length + ')'}
                     </ThemedText>
                     <ThemedText type="smallBold" themeColor="textSecondary">
                       {showRecent ? '⌃' : '⌄'}
                     </ThemedText>
                   </Pressable>
+                  {weekOnly && <PillButton onPress={() => setWeekOnly(false)}>Show all recent entries</PillButton>}
                   {showRecent
-                    ? userEntries.slice(0, 40).map((transaction) => (
+                    ? recentEntries.map((transaction) => (
                         <Pressable
                           key={transaction.id}
                           onPress={() =>
@@ -820,7 +842,7 @@ export default function TransactionsScreen() {
                           ]}>
                           <View style={styles.feedCopy}>
                             <ThemedText type="smallBold" numberOfLines={1}>
-                              {transaction.item}
+                              {transaction.item}{transaction.split ? ' · Split' : transaction.moneyOut < 0 ? ' · Credit' : ''}
                             </ThemedText>
                             <ThemedText
                               type="small"
@@ -921,9 +943,22 @@ export default function TransactionsScreen() {
               Add one Penny missed
             </PillButton>
           </Card>
+          {increases.length > 0 && <Card>
+            <ThemedText type="section">Subscription increases</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {formatMoney(increases.reduce((sum, item) => sum + annualIncrease(item), 0), 2)} more per year if these prices continue. Tap to check the charges.
+            </ThemedText>
+            {increases.map(item => item.priceRise && (
+              <Pressable key={item.id} accessibilityRole="button" onPress={() => openSubscriptionHistory(item.id)}
+                style={{ paddingVertical: 8 }}>
+                <ThemedText type="smallBold" themeColor="primary">{item.name} · +{formatMoney(annualIncrease(item), 2)}/year →</ThemedText>
+                <ThemedText type="small">{formatMoney(item.priceRise.from, 2)} → {formatMoney(item.priceRise.to, 2)} · {item.cycle}</ThemedText>
+              </Pressable>
+            ))}
+          </Card>}
           <BillsBoard
             lines={planLines}
-            transactions={storeTransactions}
+            transactions={spending}
             reminders={billReminders}
             onToggleReminder={toggleBillReminder}
             subscriptionMonthly={monthlyBurn}

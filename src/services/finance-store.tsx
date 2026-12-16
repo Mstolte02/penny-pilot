@@ -51,6 +51,7 @@ import {
   HISTORY_PENDING_WINDOW_MS,
   shouldForceHistorySync,
 } from '@/services/history-sync';
+import { spendingRows, type Split } from '@/domain/allocations';
 import { dropRowsAlreadyPresent, mergeBankRowsOverImports } from '@/services/import-dedupe';
 import { normalizeMerchantKey, rememberedMerchantChoice } from '@/services/merchant-memory';
 
@@ -66,6 +67,7 @@ const DB_PREFIX = 'penny:db:';
 export type TransactionSource = 'sample' | 'import' | 'manual' | 'bank';
 
 export type StoredTransaction = MobileTransaction & {
+  split?: Split;
   source: TransactionSource;
   /** Bank rows only: where the category came from ("user" survives every re-sync). */
   categorySource?: CategorySource;
@@ -505,6 +507,7 @@ function resolveUpdater<T>(updater: Updater<T>, previous: T): T {
 
 type FinanceStore = {
   ready: boolean;
+  spending: StoredTransaction[];
   transactions: StoredTransaction[];
   planLines: PlanLine[];
   adjustments: Record<string, number>;
@@ -657,7 +660,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
               // A matched import has the same amount and direction. Preserve a
               // report correction even when the feed called it a different type.
               ...(imported.singleEntry && {
-                singleEntry: true, type: imported.type,
+                singleEntry: true, type: imported.type, split: imported.split,
                 moneyIn: imported.moneyIn, moneyOut: imported.moneyOut,
               }),
               category: imported.category,
@@ -1211,6 +1214,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
 
     return {
       ready,
+      spending: spendingRows(transactions),
       transactions,
       planLines,
       adjustments,

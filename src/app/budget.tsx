@@ -143,7 +143,8 @@ export default function PlanScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ addName?: string; addAmount?: string; tool?: string }>();
   const {
-    transactions,
+    spending: transactions,
+    transactions: ledger,
     planLines: lines,
     setPlanLines: setLines,
     adjustments,
@@ -1332,8 +1333,8 @@ export default function PlanScreen() {
         onEditTransaction={editFromDetail}
       />
       <CategoryEditSheet
-        transaction={categoryEditFor}
-        transactions={transactions}
+        transaction={ledger.find(row => row.id === categoryEditFor?.id) ?? null}
+        transactions={ledger}
         categoryOptions={categoryOptions}
         onClose={closeCategoryEdit}
         onSave={(rows, choice) => {

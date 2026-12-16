@@ -121,3 +121,15 @@ describe('yearly set-aside', () => {
     expect(lines.map((line) => line.name)).toEqual(['Rent', 'Groceries']);
   });
 });
+
+test('fund before the due month and recalculate only from confirmed savings', () => {
+  const trip = { id: 'trip', name: 'Trip', amount: 400, date: '2027-03-01', saved: 100 };
+  const monthly = (month: number, saved = trip.saved) =>
+    plannedSetAsides([{ ...trip, saved }], new Date(2026, month, 1))[0].monthlyAmount;
+  expect(monthly(11)).toBe(100);
+  expect(monthly(12)).toBe(150);
+  expect(monthly(12, 200)).toBe(100);
+  expect(monthly(14, 350)).toBe(50);
+  expect(monthly(11, 400)).toBe(0);
+  expect(monthly(11, 0)).toBe(133.34);
+});

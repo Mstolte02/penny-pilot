@@ -876,7 +876,7 @@ export default function TransactionsScreen() {
           showsVerticalScrollIndicator={false}>
           <Card>
             <ThemedText type="smallBold">
-              Set aside · {formatMoney(monthlySetAsideTotal(setAsides, new Set(setAsideOff)))} a month
+              Set aside · {formatMoney(monthlySetAsideTotal(setAsides, new Set(setAsideOff)), 2)} a month
             </ThemedText>
             {setAsides.length === 0 ? (
               <ThemedText type="small" themeColor="textSecondary">
@@ -885,18 +885,32 @@ export default function TransactionsScreen() {
             ) : (
               setAsides.map((item) => {
                 const on = !setAsideOff.includes(item.id);
+                const expense = item.kind === 'planned' ? plannedExpenses.find(e => e.id === item.id) : null;
                 return (
-                  <Pressable
-                    key={item.id}
-                    onPress={() => {
-                      const next = on ? [...setAsideOff, item.id] : setAsideOff.filter((id) => id !== item.id);
-                      setSetAsideOff(next);
-                      AsyncStorage.setItem(SET_ASIDE_OFF_KEY, JSON.stringify(next)).catch(() => {});
-                    }}>
-                    <ThemedText type="small">
-                      {item.name} · {formatMoney(item.monthlyAmount)}/mo · {on ? 'On' : 'Off'}
-                    </ThemedText>
-                  </Pressable>
+                  <View key={item.id}>
+                    <Pressable
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: on }}
+                      onPress={() => {
+                        const next = on ? [...setAsideOff, item.id] : setAsideOff.filter((id) => id !== item.id);
+                        setSetAsideOff(next);
+                        AsyncStorage.setItem(SET_ASIDE_OFF_KEY, JSON.stringify(next)).catch(() => {});
+                      }}>
+                      <ThemedText type="small">
+                        {item.name} · {formatMoney(item.monthlyAmount, 2)}/mo · {on ? 'On' : 'Off'}
+                      </ThemedText>
+                    </Pressable>
+                    {expense ? (
+                      <Pressable accessibilityRole="button" style={{ paddingVertical: 10 }}
+                        onPress={() => setExpenseDraft({
+                          ...expense, amount: String(expense.amount), saved: expense.saved ? String(expense.saved) : '',
+                        })}>
+                        <ThemedText type="smallBold" themeColor="primary">
+                          {formatMoney(expense.saved ?? 0, 2)} saved · Due {expense.date} · Edit
+                        </ThemedText>
+                      </Pressable>
+                    ) : null}
+                  </View>
                 );
               })
             )}
@@ -1171,18 +1185,10 @@ export default function TransactionsScreen() {
         draft={expenseDraft}
         onChange={setExpenseDraft}
         onClose={() => setExpenseDraft(null)}
-        onSave={() => {
-          if (!expenseDraft) return;
-          const amount = Number(expenseDraft.amount.replace(/[^0-9.]/g, '')) || 0;
-          if (!expenseDraft.name.trim() || amount <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(expenseDraft.date)) return;
-          const next = {
-            id: `planned-${Date.now()}`,
-            name: expenseDraft.name.trim(),
-            date: expenseDraft.date,
-            startMonth: todayLocal().slice(0, 7),
-            amount,
-          };
-          setPlannedExpenses((current) => [...current, next]);
+        onSave={next => {
+          setPlannedExpenses(current => expenseDraft?.id
+            ? current.map(item => item.id === next.id ? next : item)
+            : [...current, next]);
           setExpenseDraft(null);
         }}
       />

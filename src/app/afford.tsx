@@ -1,5 +1,5 @@
-import { useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
 
 import { FadeInUp } from '@/components/penny-motion';
@@ -45,13 +45,22 @@ const statusLabel: Record<AffordCheckStatus, string> = {
 
 export default function AffordScreen() {
   const theme = useTheme();
-  const params = useLocalSearchParams<{ mode?: string }>();
+  const params = useLocalSearchParams<{ mode?: string; price?: string }>();
   const mode = params.mode === 'extra' ? 'extra' : 'purchase';
   const { transactions, planLines, goals, lifeProfile, bankAccounts } = useFinance();
   const [amountText, setAmountText] = useState('');
   const [label, setLabel] = useState('');
   const [ranAmount, setRanAmount] = useState<number | null>(null);
   const [spreadMonths, setSpreadMonths] = useState<SpreadMonths | null>(null);
+
+  useFocusEffect(useCallback(() => {
+    const price = params.price;
+    if (typeof price !== 'string' || !/^\d{1,3}$/.test(price)) return;
+    setAmountText(price);
+    setLabel('');
+    setRanAmount(null);
+    setSpreadMonths(null);
+  }, [params.price]));
 
   const { safe, check, daily, syncLabel, cash: checking, now } = useDailyPlan();
   const amount = /^\d*\.?\d{0,2}$/.test(amountText.trim()) && Number.isFinite(Number(amountText)) ? Number(amountText) : 0;

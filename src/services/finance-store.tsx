@@ -125,6 +125,7 @@ export type GoalPlan = {
 };
 
 export type PlannedExpensePlan = {
+  saved?: number;
   startMonth?: string;
   id: string;
   name: string;

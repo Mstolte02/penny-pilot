@@ -104,8 +104,15 @@ export function yearlyFromCharges(transactions: Charge[], now: Date = new Date()
   return items;
 }
 
+// Count this month, but don't rely on income arriving in the month a bill is due.
+export function fundingMonths(date: string, month: string) {
+  const [year, due] = date.split('-').map(Number);
+  const [currentYear, current] = month.split('-').map(Number);
+  return Math.max(1, (year - currentYear) * 12 + due - current);
+}
+
 export function plannedSetAsides(
-  expenses: { id: string; name: string; date: string; amount: number; startMonth?: string }[],
+  expenses: { id: string; name: string; date: string; amount: number; saved?: number; startMonth?: string }[],
   now: Date = new Date()
 ): SetAsideItem[] {
   const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -116,17 +123,21 @@ export function plannedSetAsides(
     // Once the day has come, the purchase itself counts as spending. Holding the
     // money back as well would count it twice.
     if (expense.date.slice(0, 10) < today) continue;
-    // Keep the monthly installment stable as the due date gets closer.
+    // Legacy plans have no savings history. Keep their original installments.
+    // Updated plans only credit savings the person has confirmed.
     const start = expense.startMonth && expense.startMonth <= month ? expense.startMonth : month;
     const [nowYear, nowMonth] = start.split('-').map(Number);
-    const when = expense.date.slice(0, 7);
-    const [year, monthNumber] = when.split('-').map(Number);
-    const months = Math.max(1, (year - nowYear) * 12 + (monthNumber - nowMonth) + 1);
+    const [year, monthNumber] = expense.date.split('-').map(Number);
+    const months = Math.max(1, (year - nowYear) * 12 + monthNumber - nowMonth + 1);
+    const cents = Math.max(0, Math.round(expense.amount * 100) - Math.round(Math.max(0, expense.saved ?? 0) * 100));
+    const monthlyAmount = expense.saved == null
+      ? roundMoney(expense.amount / months)
+      : Math.ceil(cents / fundingMonths(expense.date, month)) / 100;
     items.push({
       id: expense.id,
       name: expense.name,
       annualAmount: roundMoney(expense.amount),
-      monthlyAmount: roundMoney(expense.amount / months),
+      monthlyAmount,
       kind: 'planned',
       date: expense.date,
     });

@@ -47,6 +47,17 @@ export function paydayPlan(now: Date, payday: string | undefined, cash: number |
   return { payday, days, due, cash, left, perDay: left == null ? null : Math.max(0, left / days) };
 }
 
+export function purchasePreview(remaining: number, days: number, check: ReturnType<typeof paydayPlan>, price: number) {
+  const monthly = remaining - price;
+  const payday = check?.left == null ? Infinity : check.left - price;
+  const limitedByPayday = check != null && payday / check.days < monthly / Math.max(1, days);
+  return {
+    daily: dailyLimit(remaining, days, check, price),
+    balance: limitedByPayday ? payday : monthly,
+    window: limitedByPayday ? 'until payday' : 'this month',
+  };
+}
+
 export function dailyLimit(remaining: number, days: number, check: ReturnType<typeof paydayPlan>, purchase = 0) {
   const budget = (remaining - purchase) / Math.max(1, days);
   const cash = check?.left == null ? Infinity : (check.left - purchase) / check.days;

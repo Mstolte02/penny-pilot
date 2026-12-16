@@ -1,8 +1,16 @@
-import { checkingAvailable, dailyLimit, daysFrom, paydayPlan, upcomingCosts, validDay } from '@/domain/daily-plan';
+import { purchasePreview, checkingAvailable, dailyLimit, daysFrom, paydayPlan, upcomingCosts, validDay } from '@/domain/daily-plan';
 import type { BankAccount } from '@/domain/finance';
 import type { BillLine } from '@/domain/lifetime-utility';
 
 const now = new Date(2026, 11, 29, 10);
+test('a purchase can shift the tighter limit from month-end to payday', () => {
+  const check = paydayPlan(now, '2026-12-30', 50, [], [], 0);
+  expect(purchasePreview(120, 3, check, 0).daily).toBe(40);
+  expect(purchasePreview(120, 3, check, 40)).toEqual({ daily: 10, balance: 10, window: 'until payday' });
+  expect(purchasePreview(120, 3, check, 60)).toEqual({ daily: 0, balance: -10, window: 'until payday' });
+  expect(purchasePreview(320, 10, null, 40)).toEqual({ daily: 28, balance: 280, window: 'this month' });
+});
+
 const rent: BillLine = { name: 'Rent', section: 'Home', amount: 800, type: 'fixed', dueDay: 1 };
 const posted = { date: '2026-12-01', item: 'Rent', type: 'expense', category: 'Home', subcategory: null };
 

@@ -31,7 +31,7 @@ export type SafeToSpendInput = {
   planLines: PlanLine[];
   transactions: MobileTransaction[];
   recurringStreams: RecurringStream[];
-  plannedExpenses: { id: string; name: string; date: string; amount: number; startMonth?: string }[];
+  plannedExpenses: { id: string; name: string; date: string; amount: number; saved?: number; startMonth?: string }[];
   /** Set-aside ids the person turned off. */
   setAsideOff: readonly string[];
   /** Take-home pay the person gave. Used until this month's pay has landed. */

@@ -6,9 +6,9 @@ import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
 import { formatMoney, todayLocal } from '@/domain/mobile-finance';
 import { validDay } from '@/domain/daily-plan';
-import { plannedSetAsides } from '@/domain/set-aside';
+import { fundingMonths, plannedSetAsides } from '@/domain/set-aside';
 import { useTheme } from '@/hooks/use-theme';
-import type { ForecastMethod, GoalMode, PlanLine } from '@/services/finance-store';
+import type { ForecastMethod, GoalMode, PlanLine, PlannedExpensePlan } from '@/services/finance-store';
 
 // Plain names for the forecast methods. The math (3/6/9/12-month averages and an
 // exponentially weighted average) stays behind the scenes.
@@ -55,7 +55,15 @@ export type GoalEditorDraft = {
   mode: GoalMode;
 };
 
+function parseDollars(text: string) {
+  const value = text.trim().replace(/^\$/, '');
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{0,2})?$/.test(value)) return NaN;
+  const amount = Number(value.replace(/,/g, ''));
+  return Number.isSafeInteger(Math.round(amount * 100)) ? amount : NaN;
+}
+
 export type PlannedExpenseDraft = {
+  saved?: string;
   id?: string;
   name: string;
   date: string;
@@ -200,15 +208,18 @@ export function PlannedExpenseModal({
   draft: PlannedExpenseDraft | null;
   onChange: (draft: PlannedExpenseDraft | null) => void;
   onClose: () => void;
-  onSave: () => void;
+  onSave: (expense: PlannedExpensePlan) => void;
 }) {
   const theme = useTheme();
   const date = draft?.date ?? '';
-  const money = draft?.amount.trim().replace(/^\$/, '').replace(/,/g, '') ?? '';
-  const amount = /^\d+(\.\d{0,2})?$/.test(money) ? Number(money) : 0;
-  const dateValid = validDay(date) && date >= todayLocal();
-  const estimate = dateValid && Number.isFinite(amount) && amount > 0
-    ? plannedSetAsides([{ id: 'preview', name: '', date, amount }])[0] : null;
+  const amount = parseDollars(draft?.amount ?? '');
+  const saved = parseDollars(draft?.saved?.trim() || '0');
+  const today = todayLocal();
+  const dateValid = validDay(date) && date >= today;
+  const plan = { id: draft?.id ?? 'preview', name: draft?.name.trim() ?? '', date, amount, saved };
+  const estimate = dateValid && amount > 0 && saved <= amount
+    ? plannedSetAsides([plan])[0] : null;
+  const months = fundingMonths(date, today.slice(0, 7));
   const update = (patch: Partial<PlannedExpenseDraft>) => {
     if (!draft) return;
     onChange({ ...draft, ...patch });
@@ -243,13 +254,23 @@ export function PlannedExpenseModal({
                 onChangeText={(value) => update({ amount: value })}
                 keyboardType="numeric"
               />
+              <BudgetEditorField label="Already saved" value={draft?.saved ?? ''}
+                placeholder="0" keyboardType="numeric" onChangeText={saved => update({ saved })} />
               <ThemedText type="small" themeColor="textSecondary">
                 {!dateValid ? 'Choose today or a future date using YYYY-MM-DD.'
-                  : !estimate ? 'Enter a positive amount.'
-                  : 'This month’s set-aside is ' + formatMoney(estimate.monthlyAmount, 2) + '. This adjusts your budget. No money moves.'}
+                  : !(amount > 0) ? 'Enter a positive amount.'
+                  : !estimate ? 'Enter savings between zero and the total amount.'
+                  : saved === amount ? 'Fully funded. No further set-aside needed.'
+                  : formatMoney(amount - saved, 2) + ' left to save. Plan for ' + formatMoney(estimate.monthlyAmount, 2)
+                    + (months === 1 ? ' this month.' : ' a month for ' + months + ' months, starting now.')}
+              </ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">
+                Update savings each month. Penny recalculates from what you report. No money moves.
               </ThemedText>
               <View style={styles.addActions}>
-                <PillButton tone="primary" disabled={!estimate || !draft?.name.trim()} onPress={onSave}>Save expense</PillButton>
+                <PillButton tone="primary" disabled={!estimate || !plan.name} onPress={() => {
+                  if (estimate && plan.name) onSave({ ...plan, id: draft?.id ?? 'planned-' + Date.now() });
+                }}>Save expense</PillButton>
                 <PillButton onPress={onClose}>Cancel</PillButton>
               </View>
             </ScrollView>
@@ -279,6 +300,7 @@ export function BudgetEditorField({
     <View style={styles.editorField}>
       <ThemedText type="smallBold">{label}</ThemedText>
       <TextInput
+        accessibilityLabel={label}
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}

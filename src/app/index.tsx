@@ -12,6 +12,7 @@ import { notificationTemplates, SETUP_COMPLETE_KEY } from '@/constants/penny-voi
 import { NOTIFICATION_ASKED_KEY } from '@/domain/reminders';
 import { listUpcomingBills } from '@/domain/lifetime-utility';
 import { daysFrom, upcomingCosts } from '@/domain/daily-plan';
+import { PurchasePreview } from '@/components/purchase-preview';
 import { DailyBreakdown } from '@/components/daily-breakdown';
 import { daysInMonthOf, formatMoney } from '@/domain/mobile-finance';
 import { pennyInsights } from '@/domain/penny-insights';
@@ -150,20 +151,6 @@ export default function TodayScreen() {
     await schedule();
   };
 
-  const saveExpense = () => {
-    if (!expenseDraft) return;
-    const amount = Number(expenseDraft.amount.replace(/[^0-9.]/g, '')) || 0;
-    if (!expenseDraft.name.trim() || amount <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(expenseDraft.date)) return;
-    const id = expenseDraft.id ?? `planned-${Date.now()}`;
-    const next = { id, name: expenseDraft.name.trim(), date: expenseDraft.date, amount, startMonth: view.safe.month };
-    setPlannedExpenses((current) =>
-      current.some((expense) => expense.id === id)
-        ? current.map((expense) => (expense.id === id ? next : expense))
-        : [...current, next]
-    );
-    setExpenseDraft(null);
-  };
-
   return (
     <Screen eyebrow="Penny" title="Today" subtitle={view.monthName} showMenu>
       <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
@@ -245,6 +232,7 @@ export default function TodayScreen() {
               </ThemedText>
             </Pressable>
           </View>
+          <PurchasePreview plan={numbers} />
         </View>
 
         {details ? <DailyBreakdown plan={numbers} /> : (
@@ -373,7 +361,10 @@ export default function TodayScreen() {
         draft={expenseDraft}
         onChange={setExpenseDraft}
         onClose={() => setExpenseDraft(null)}
-        onSave={saveExpense}
+        onSave={expense => {
+          setPlannedExpenses(current => [...current, expense]);
+          setExpenseDraft(null);
+        }}
       />
     </Screen>
   );
@@ -406,11 +397,14 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   heroActions: {
+    alignSelf: 'stretch',
     flexDirection: 'row',
     gap: Spacing.two,
     marginTop: Spacing.one,
   },
   heroButton: {
+    minHeight: 44,
+    justifyContent: 'center',
     flex: 1,
     alignItems: 'center',
     paddingVertical: Spacing.two,

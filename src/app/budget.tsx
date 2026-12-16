@@ -433,22 +433,15 @@ export default function PlanScreen() {
   const openExpenseEditor = (expense?: PlannedExpensePlan) => {
     setExpenseEditor({
       id: expense?.id,
+      saved: expense?.saved == null ? '' : String(expense.saved),
       name: expense?.name ?? '',
       date: expense ? (expense.date.length === 7 ? expense.date + '-01' : expense.date) : monthInputAfter(todayLocal(), 6) + '-01',
       amount: expense ? String(expense.amount) : '',
     });
   };
 
-  const saveExpenseEditor = () => {
-    if (!expenseEditor) return;
-    const id = expenseEditor.id ?? `expense-${Date.now()}`;
-    const next: PlannedExpensePlan = {
-      id,
-      name: expenseEditor.name.trim() || 'Planned expense',
-      date: expenseEditor.date,
-      startMonth: todayLocal().slice(0, 7),
-      amount: Number(expenseEditor.amount.replace(/[^0-9.]/g, '')) || 0,
-    };
+  const saveExpenseEditor = (next: PlannedExpensePlan) => {
+    const { id } = next;
     setPlannedExpenses((current) =>
       current.some((expense) => expense.id === id)
         ? current.map((expense) => (expense.id === id ? next : expense))
@@ -1224,7 +1217,7 @@ export default function PlanScreen() {
                       {expense.name}
                     </ThemedText>
                     <ThemedText type="small" themeColor="textSecondary">
-                      {formatMonth(expense.date.slice(0, 7))}
+                      {expense.date}{expense.saved != null ? ' · ' + formatMoney(expense.saved, 2) + ' saved' : ''}
                     </ThemedText>
                   </View>
                   <ThemedText type="money">{formatMoney(expense.amount)}</ThemedText>

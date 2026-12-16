@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { DataControls } from '@/components/data-controls';
 import { BankSyncCard } from '@/components/bank-sync-card';
 import { Medal } from '@/components/flight-deck';
 import { Card, PennyBadge, PillButton, SpeechBubble, ToggleChip } from '@/components/penny-ui';
@@ -66,7 +67,7 @@ const NOTIFICATION_OPTIONS: { key: NotificationKey; label: string; description: 
   },
   {
     key: 'weeklyReport',
-    label: 'Month note',
+    label: 'Monthly report',
     description: 'Open your monthly report on the first of each month.',
   },
   {
@@ -268,7 +269,7 @@ export default function AccountScreen() {
                 Account
               </ThemedText>
               <ThemedText themeColor="textSecondary">
-                Appearance, connected banks, reminders, and deleting your data.
+                Appearance, banks, data controls and reminders.
               </ThemedText>
             </View>
             <PennyBadge expression="happy" />
@@ -314,6 +315,8 @@ export default function AccountScreen() {
               {user && <PillButton onPress={() => void signOut()}>Sign out</PillButton>}
             </View>
           </Card>
+
+          <DataControls key={user?.id ?? 'local'} userId={user?.id ?? null} />
 
           <Card>
             <ThemedText type="smallBold">Notifications</ThemedText>

@@ -281,7 +281,7 @@ export default function SetupScreen() {
       );
     } catch (error) {
       if (importFailureNeedsRebuild(error)) {
-        setImportError('This build is missing the file picker. Install the newest development build and try again.');
+        setImportError('File selection is unavailable here. Try importing from the web or start with your monthly pay.');
       } else {
         setImportError("Couldn't read that file. Is it a CSV or Excel export from your bank?");
       }

@@ -1086,7 +1086,7 @@ export default function PlanScreen() {
                   Flat income arrives {projection.flatMonth ? formatMonth(projection.flatMonth) : 'after this window'}.
                   Along your career income curve, {formatMonth(projection.careerMonth)}. {lifetimeCopy.careerCurveNote}{' '}
                   Pace grows about {Math.round(projection.careerGrowth * 1000) / 10}% a year, from today’s income toward
-                  the 10-year figure on your flight path.
+                  the 10-year figure in your retirement plan.
                 </ThemedText>
               ) : null}
             </View>

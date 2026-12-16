@@ -45,7 +45,7 @@ export function LifetimeSummary({
       ? `Your ${summary.retirementContributionPct}% is ${formatMoney(summary.retirementFloor)}/mo. Employer match adds ${formatMoney(summary.employerMatchMonthly)} and stays out of take-home.`
       : summary.floorConfigured
         ? `${formatMoney(summary.retirementFloor)}/mo from your ${summary.retirementContributionPct}%.`
-        : 'Add a retirement % on your flight path to protect a floor.';
+        : 'Set the percentage of pay you want to save for retirement.';
 
   const runwayText =
     !runway || runway.reason === 'no-cash'
@@ -58,7 +58,7 @@ export function LifetimeSummary({
     <Card style={styles.card}>
       <View style={styles.row}>
         <View style={styles.copy}>
-          <ThemedText type="smallBold">Retirement floor</ThemedText>
+          <ThemedText type="smallBold">Retirement savings</ThemedText>
           <ThemedText type="small" themeColor="textSecondary">
             {match}
           </ThemedText>

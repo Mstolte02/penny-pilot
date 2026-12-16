@@ -1,3 +1,4 @@
+import { aiAllowed } from '@/services/ai-preference';
 import { generatePKCEPair } from '@nhost/nhost-js/auth';
 import * as WebBrowser from 'expo-web-browser';
 import { Platform } from 'react-native';
@@ -681,6 +682,8 @@ function findStoredCategory(
 
 export const nhostCategorizationService: CategorizationService = {
   async guessMerchants(merchants, categories, examples = []) {
+    const userId = currentNhostUserId();
+    if (!(await aiAllowed(userId)) || currentNhostUserId() !== userId) return [];
     const result = await callFunction<{ guesses: MerchantGuess[] }>(
       NHOST_FUNCTIONS.categorizeMerchants,
       { merchants, categories, examples },

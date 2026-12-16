@@ -42,7 +42,7 @@ type FlightBagMenuProps = {
 
 /**
  * The menu as a flight bag: a sheet that slides up from the bottom, in thumb reach.
- * Tools that are on come first, then tools to add, then what is coming later.
+ * Tools that are on come first, then tools to add.
  * Rows, not a tile grid, so each tool gets one clear line about what it does.
  */
 export function FlightBagMenu({ visible, onClose, tiles, onOpenTool, links = [] }: FlightBagMenuProps) {
@@ -67,7 +67,6 @@ export function FlightBagMenu({ visible, onClose, tiles, onOpenTool, links = [] 
 
   const onBoard = tiles.filter((tile) => tile.state === 'active');
   const toAdd = tiles.filter((tile) => tile.state === 'off');
-  const later = tiles.filter((tile) => tile.state === 'later');
 
   const choose = (id: HangarToolId) => {
     onClose();
@@ -122,12 +121,6 @@ export function FlightBagMenu({ visible, onClose, tiles, onOpenTool, links = [] 
                 <ToolRow key={tile.id} tile={tile} action="add" onPress={() => choose(tile.id)} />
               ))}
             </Section>
-          ) : null}
-
-          {later.length > 0 ? (
-            <ThemedText type="small" themeColor="textSecondary" style={styles.later}>
-              Coming later: {later.map((tile) => tile.name).join(', ')}
-            </ThemedText>
           ) : null}
 
           {links.length > 0 ? (
@@ -297,9 +290,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: Spacing.one,
-  },
-  later: {
-    textAlign: 'center',
   },
   links: {
     borderTopWidth: 1,

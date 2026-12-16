@@ -250,7 +250,7 @@ describe('liquidity versus extra payoff', () => {
     expect(manageable.verdict).toBe('liquidity-first');
     expect(manageable.prepay.totalInterest).toBeLessThan(manageable.liquidity.totalInterest);
     expect(manageable.liquidity.cashAtYear2).toBeGreaterThan(manageable.prepay.cashAtYear2);
-    expect(manageable.assumptions).toContain('Retirement floor is secured');
+    expect(manageable.assumptions).toContain('Retirement savings are covered');
 
     const floorOpen = compareExtraDollar({ ...base, floorSecured: false, aprPct: 22, name: 'Visa' });
     expect(floorOpen.verdict).toBe('floor-first');
@@ -304,8 +304,8 @@ describe('life stage, insights, and hangar badges', () => {
       false,
     ]);
     expect(lifetimeUtilityBadges({ floorSecured: false, runwayMonths: 3.2 }).map((badge) => [badge.title, badge.unlocked])).toEqual([
-      ['Floor Secured', false],
-      ['Three-Month Runway', true],
+      ['Retirement Target Met', false],
+      ['Three Months of Savings', true],
     ]);
     expect(lifetimeUtilityBadges({ floorSecured: false, runwayMonths: null })[1].unlocked).toBe(false);
   });

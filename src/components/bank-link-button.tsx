@@ -1,7 +1,7 @@
 import { PillButton } from '@/components/penny-ui';
 
 const NATIVE_ONLY =
-  "Plaid Link works in iOS and Android development builds. Expo Go and web can't load the native Plaid module.";
+  "Connect your bank in the Penny Pilot mobile app. Here you can import a bank file or add transactions by hand.";
 
 type BankLinkButtonProps = {
   label?: string;

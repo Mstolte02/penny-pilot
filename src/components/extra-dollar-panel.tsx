@@ -249,8 +249,8 @@ export function ExtraDollarPanel({
             <ThemedText type="small">{result.detail}</ThemedText>
             {result.termSource !== 'missing-apr' ? (
               <View style={styles.paths}>
-                <PathColumn title="Prepay-first" path={result.prepay} />
-                <PathColumn title="Liquidity-first" path={result.liquidity} />
+                <PathColumn title="Pay down debt" path={result.prepay} />
+                <PathColumn title="Keep cash" path={result.liquidity} />
               </View>
             ) : null}
             <ThemedText type="small" themeColor="textSecondary">

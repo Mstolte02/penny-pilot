@@ -1,3 +1,4 @@
+import { build, cli } from '../eas.json';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 
@@ -36,6 +37,19 @@ describe('EAS build env guard', () => {
     });
     expect(ok.status).toBe(0);
     expect(ok.stdout).toContain('live Nhost data');
+  });
+
+  test('TestFlight uses a store build with live data and rejects incomplete environments', () => {
+    expect(cli.appVersionSource).toBe('remote');
+    expect(build.production).toMatchObject({
+      distribution: 'store', autoIncrement: true, environment: 'production',
+      ios: { simulator: false }, env: { EXPO_PUBLIC_DATA_SOURCE: 'nhost' },
+    });
+    const missing = run({ EAS_BUILD_PROFILE: 'production', ...build.production.env });
+    expect(missing.status).toBe(1);
+    const ready = run({ EAS_BUILD_PROFILE: 'production', ...build.production.env,
+      EXPO_PUBLIC_NHOST_SUBDOMAIN: 'example', EXPO_PUBLIC_NHOST_REGION: 'us-east-1' });
+    expect(ready.status).toBe(0);
   });
 
   test('local expo start is not guarded', () => {

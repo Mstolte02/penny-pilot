@@ -12,6 +12,8 @@ import { Nunito_900Black } from '@expo-google-fonts/nunito/900Black';
 import { useFonts } from 'expo-font';
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
 import { useEffect, useState } from 'react';
+import { Platform } from 'react-native';
+import { Landing } from '@/components/landing';
 import { StatusBar } from 'expo-status-bar';
 
 import AppTabs from '@/components/app-tabs';
@@ -21,7 +23,7 @@ import { Colors } from '@/constants/theme';
 import { useConsent } from '@/hooks/use-consent';
 import { ThemePreferenceProvider, useThemePreference } from '@/hooks/theme-preference';
 import { FinanceProvider } from '@/services/finance-store';
-import { hydrateNhostSession } from '@/services/nhost-client';
+import { currentNhostUserId, hydrateNhostSession } from '@/services/nhost-client';
 
 function navigationTheme(scheme: 'light' | 'dark') {
   const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
@@ -80,6 +82,7 @@ function ThemedNavigation() {
 
 export default function TabLayout() {
   const [sessionReady, setSessionReady] = useState(false);
+  const [landing, setLanding] = useState(false);
   // The flight-deck type pair (Nunito + Fraunces). Render nothing until it loads so
   // no screen flashes in a fallback face.
   const [fontsLoaded, fontError] = useFonts({
@@ -95,11 +98,20 @@ export default function TabLayout() {
   });
 
   useEffect(() => {
-    hydrateNhostSession().finally(() => setSessionReady(true));
+    // Only intercept a fresh web visit. Never interrupt OAuth, native links or returning users.
+    void hydrateNhostSession().catch(() => {}).then(async () => {
+      if (Platform.OS === 'web' && window.location.pathname === '/' && !currentNhostUserId()
+          && !new URLSearchParams(window.location.search).has('code') && !window.location.hash) {
+        const setup = await AsyncStorage.getItem(SETUP_COMPLETE_KEY).catch(() => null);
+        setLanding(!setup);
+      }
+      setSessionReady(true);
+    });
   }, []);
 
   if (!fontsLoaded && !fontError) return null;
   if (!sessionReady) return null;
+  if (landing) return <Landing />;
 
   return (
     <ThemePreferenceProvider>

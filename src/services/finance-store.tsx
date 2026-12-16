@@ -1,3 +1,4 @@
+import { AI_KEYS } from '@/services/ai-preference';
 import { clearReminders } from '@/services/local-reminders';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
@@ -315,7 +316,7 @@ function seedPlannedExpenses(): PlannedExpensePlan[] {
 // ---- Saved-to-account helpers ---------------------------------------------------------
 
 /** Whose data is on this phone. A different user signing in never sees it. */
-const DATA_OWNER_KEY = 'penny:dataOwner';
+export const DATA_OWNER_KEY = 'penny:dataOwner';
 /** When this phone last saved to the account. */
 const CLOUD_SAVED_AT_KEY = 'penny:cloudSavedAt';
 /** Canonical snapshot of the last plan this phone successfully synced. */
@@ -326,6 +327,7 @@ const CLOUD_SAVE_DELAY_MS = 3000;
 
 /** Everything on the phone that belongs to one user, cleared on sign-out. */
 const PER_USER_KEYS = [
+  ...AI_KEYS,
   DATA_OWNER_KEY,
   CLOUD_SAVED_AT_KEY,
   CLOUD_BASE_KEY,
@@ -1118,6 +1120,8 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     let mounted = true;
 
     async function load() {
+      // Drop merchant suggestions from versions that did not record an account owner.
+      void AsyncStorage.multiRemove(['penny:aiMerchantGuesses', 'penny:aiMerchantGuesses:v2']).catch(() => {});
       const [
         storedTransactions,
         storedPlanLines,
@@ -1291,6 +1295,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
       resetToSeeds: async () => {
         markUserEdited();
         await clearFinanceData();
+        await AsyncStorage.multiRemove(AI_KEYS);
         const seeded = seedTransactions();
         setTransactionsState(seeded);
         setPlanLinesState(seedPlanLines(seeded));
@@ -1314,7 +1319,7 @@ export function FinanceProvider({ children }: PropsWithChildren) {
         if (!normalized) return null;
         const counts = new Map<string, { category: string; subcategory: string | null; count: number }>();
         for (const transaction of transactions) {
-          if (transaction.type !== 'expense' || transaction.needsReview) continue;
+          if (transaction.type !== 'expense' || transaction.needsReview || transaction.singleEntry) continue;
           const transactionKey = normalizeMerchantKey(transaction.item);
           if (
             transaction.item.trim().toLowerCase() !== normalized &&

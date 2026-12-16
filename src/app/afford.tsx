@@ -207,7 +207,7 @@ export default function AffordScreen() {
                   : verdict === 'grounded' ? evaluation.reason : affordVerdicts[verdict].penny}
               </ThemedText>
               <ThemedText type="smallBold">
-                Daily limit if paid now · {formatMoney(daily, 2)} → {formatMoney(after, 2)}
+                Daily estimate if paid now · {formatMoney(daily, 2)} → {formatMoney(after, 2)}
               </ThemedText>
               <ThemedText type="small" themeColor="textSecondary">
                 {syncLabel} · {check?.left != null ? 'Includes your payday check.' : 'Payday coverage unverified.'}

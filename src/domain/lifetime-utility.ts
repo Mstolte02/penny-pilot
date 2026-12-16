@@ -303,7 +303,7 @@ export function lifetimeAssumptionLine(summary: LifetimePlanSummary): string {
       ? ` Employer match adds ${summary.employerMatchPct}% and is not taken from take-home.`
       : '';
   const retirement = summary.floorConfigured
-    ? `Retirement floor is your ${summary.retirementContributionPct}%.${match}`
+    ? `Your retirement contribution is ${summary.retirementContributionPct}%.${match}`
     : 'Retirement contribution isn’t set yet.';
   const later =
     summary.expectedAnnualIncome10Yr != null
@@ -534,7 +534,7 @@ export type GoalPaceShare = {
  *
  * `householdBudgetedMonthly` null means "income isn't known, so keep the stated
  * monthly plans." A number caps those plans so they cannot add up to more than
- * the free-to-live surplus.
+ * the amount left in your plan.
  */
 export function allocateGoalPaces(input: {
   goals: GoalPaceInput[];
@@ -760,12 +760,12 @@ export function evaluateAfford(input: AffordInput): AffordEvaluation {
     goalsDetail = 'No active goal is asking for a monthly amount.';
   } else if (bustsMonth && overage > Math.max(0, input.freeToLive) + 0.005) {
     goalsStatus = 'blocked';
-    goalsDetail = `Goals are planning on ${money(input.goalMonthlyReserve)}/mo, and free-to-live surplus can’t cover this extra.`;
+    goalsDetail = `Goals are planning on ${money(input.goalMonthlyReserve)}/mo, and the amount left in your plan can’t cover this extra.`;
   } else if (bustsMonth && overage > Math.max(0, surplusAfterGoals) + 0.005) {
     goalsStatus = 'tight';
     goalsDetail = `Paying it all this month would use money your goals are counting on (${money(input.goalMonthlyReserve)}/mo).`;
   } else if (bustsMonth) {
-    goalsDetail = 'Free-to-live surplus can cover the extra without taking the goal plans.';
+    goalsDetail = 'Your plan covers the extra cost while keeping your savings goals on track.';
   }
 
   let billsStatus: AffordCheckStatus = 'ok';
@@ -781,28 +781,28 @@ export function evaluateAfford(input: AffordInput): AffordEvaluation {
   }
 
   let runwayStatus: AffordCheckStatus = 'unknown';
-  let runwayDetail = 'Link a bank to measure runway.';
+  let runwayDetail = 'Link a bank to check your emergency savings.';
   if (runwayBefore.reason === 'no-bills') {
-    runwayDetail = 'Add fixed bills to measure runway.';
+    runwayDetail = 'Add fixed bills to check your emergency savings.';
   } else if (runwayAfter.reason === 'ok') {
     if ((runwayAfter.months ?? 0) < 1) {
       runwayStatus = 'blocked';
-      runwayDetail = `Runway would drop below a month of fixed bills (from ${formatRunwayMonths(runwayBefore.months) || 'unknown'}).`;
+      runwayDetail = `Cash savings would drop below a month of fixed bills (from ${formatRunwayMonths(runwayBefore.months) || 'unknown'}).`;
     } else if ((runwayAfter.months ?? 0) < minimumRunway) {
       runwayStatus = 'tight';
-      runwayDetail = `Runway would be ${formatRunwayMonths(runwayAfter.months)}, under the ${minimumRunway}-month cushion.`;
+      runwayDetail = `Cash savings would cover ${formatRunwayMonths(runwayAfter.months)}, under the ${minimumRunway}-month cushion.`;
     } else {
       runwayStatus = 'ok';
-      runwayDetail = `Runway stays at ${formatRunwayMonths(runwayAfter.months)} of fixed bills.`;
+      runwayDetail = `Cash savings would cover ${formatRunwayMonths(runwayAfter.months)} of fixed bills.`;
     }
   }
 
   const floorStatus: AffordCheckStatus = !input.floorConfigured ? 'unknown' : input.floorSecured ? 'ok' : 'blocked';
   const floorDetail = !input.floorConfigured
-    ? 'Retirement floor isn’t set yet. Extra spending waits until it is.'
+    ? 'Set a retirement target to include it here.'
     : input.floorSecured
-      ? 'Retirement floor is secured for the month.'
-      : 'Retirement floor is still open, so extra spending waits.';
+      ? 'This month’s plan covers your retirement savings target.'
+      : 'Your plan is short of this month’s retirement savings target.';
 
   let flexibleStatus: AffordCheckStatus = 'ok';
   let flexibleDetail = `${money(flexibleLeft - input.amount)} of flexible budget would remain.`;
@@ -819,7 +819,7 @@ export function evaluateAfford(input: AffordInput): AffordEvaluation {
   if (bustsMonth || billsShort || runwayCollapsed) verdict = 'grounded';
   else if (flexibleStatus === 'tight' || runwayTight) verdict = 'caution';
 
-  let reason = `${money(flexibleLeft - input.amount)} of flexible budget would still be there, with bills and runway intact.`;
+  let reason = `${money(flexibleLeft - input.amount)} of flexible budget would still be there, with bills and emergency savings covered.`;
   if (verdict === 'grounded' && billsShort) {
     reason = billsDetail;
   } else if (verdict === 'grounded' && runwayCollapsed) {
@@ -855,8 +855,8 @@ export function evaluateAfford(input: AffordInput): AffordEvaluation {
       { id: 'bills', label: 'Upcoming bills', status: billsStatus, detail: billsDetail },
       { id: 'flexible', label: 'Flexible budget', status: flexibleStatus, detail: flexibleDetail },
       { id: 'goals', label: 'Goals', status: goalsStatus, detail: goalsDetail },
-      { id: 'runway', label: 'Cash runway', status: runwayStatus, detail: runwayDetail },
-      { id: 'floor', label: 'Retirement floor', status: floorStatus, detail: floorDetail },
+      { id: 'runway', label: 'Emergency savings', status: runwayStatus, detail: runwayDetail },
+      { id: 'floor', label: 'Retirement savings', status: floorStatus, detail: floorDetail },
     ],
     spread,
   };
@@ -893,21 +893,21 @@ function spreadOption(input: {
 
   let note: string;
   if (!input.floorConfigured || !input.floorSecured) {
-    note = 'Spreading waits until the retirement floor is on track.';
+    note = 'This option needs room for your retirement savings target.';
   } else if (runwayAfter.reason === 'no-cash' || input.liquidCash == null) {
-    note = 'Link a bank so runway is measurable before spreading a purchase.';
+    note = 'Link a bank to estimate your cash cushion.';
   } else if (runwayAfter.reason === 'no-bills') {
-    note = 'Add fixed bills so runway is measurable before spreading a purchase.';
+    note = 'Add fixed bills to estimate your cash cushion.';
   } else if (!runwayOk) {
     note = `Spreading waits until at least ${input.minimumRunwayMonths} months of fixed bills stay covered. This would leave ${formatRunwayMonths(runwayAfter.months)}.`;
   } else if (!billsOk) {
     note = 'This would leave upcoming bills short, even split across months.';
   } else if (!fitsSurplus) {
-    note = `A ${input.months}-month slice is ${money(monthlySlice)} and free-to-live surplus is ${money(Math.max(0, surplus))}.`;
+    note = `A ${input.months}-month slice is ${money(monthlySlice)} and the amount left in your plan is ${money(Math.max(0, surplus))}.`;
   } else if (slowsGoals) {
-    note = `${money(monthlySlice)}/mo fits free-to-live and uses part of what goals were counting on. Runway goes from ${formatRunwayMonths(input.runwayBefore.months)} to ${formatRunwayMonths(runwayAfter.months)}.`;
+    note = `${money(monthlySlice)}/mo fits your plan and uses part of what goals were counting on. Your cash cushion changes from ${formatRunwayMonths(input.runwayBefore.months)} to ${formatRunwayMonths(runwayAfter.months)}.`;
   } else {
-    note = `${money(monthlySlice)}/mo from free-to-live surplus. Runway goes from ${formatRunwayMonths(input.runwayBefore.months)} to ${formatRunwayMonths(runwayAfter.months)}.`;
+    note = `${money(monthlySlice)}/mo from the amount left in your plan. Your cash cushion changes from ${formatRunwayMonths(input.runwayBefore.months)} to ${formatRunwayMonths(runwayAfter.months)}.`;
   }
 
   return {

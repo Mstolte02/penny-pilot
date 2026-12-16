@@ -17,23 +17,20 @@ import {
   type ReviewGroup,
 } from '@/domain/review-groups';
 import { useTheme } from '@/hooks/use-theme';
-import { categorizationService } from '@/services';
+import { appStateService, categorizationService } from '@/services';
+import { aiAllowed, AI_CACHE } from '@/services/ai-preference';
 import type { StoredTransaction } from '@/services/finance-store';
 import { rememberedMerchantChoice, type MerchantChoice } from '@/services/merchant-memory';
 
-/**
- * AI guesses stay on this phone, by merchant key, so a merchant is only sent once.
- * v2 holds amount splits; guesses saved before amounts were sent are asked again.
- */
-const AI_GUESSES_KEY = 'penny:aiMerchantGuesses:v2';
 /** Merchants per request, and requests at once. 12 merchants take about 2 seconds. */
 const AI_BATCH_SIZE = 12;
 const AI_PARALLEL = 4;
 
-async function loadSavedGuesses(): Promise<Record<string, AiGuess>> {
+async function loadSavedGuesses(owner: string): Promise<Record<string, AiGuess>> {
   try {
-    const raw = await AsyncStorage.getItem(AI_GUESSES_KEY);
-    return raw ? (JSON.parse(raw) as Record<string, AiGuess>) : {};
+    const raw = await AsyncStorage.getItem(AI_CACHE);
+    const cached = raw && JSON.parse(raw);
+    return cached?.owner === owner ? cached.guesses : {};
   } catch {
     return {};
   }
@@ -70,6 +67,8 @@ export function BatchReviewModal({
 }) {
   const theme = useTheme();
   const [aiGuesses, setAiGuesses] = useState<Record<string, AiGuess>>({});
+  const [aiOwner, setAiOwner] = useState<string | null>(null);
+  const session = useRef(0);
   const [asking, setAsking] = useState(false);
   const [aiNote, setAiNote] = useState<string | null>(null);
   /** Picks the person changed on a group before accepting it. */
@@ -115,19 +114,24 @@ export function BatchReviewModal({
   );
 
   useEffect(() => {
+    const token = ++session.current;
     if (!visible) return;
-    let cancelled = false;
-    void loadSavedGuesses().then((saved) => {
-      if (!cancelled) setAiGuesses(saved);
-    });
-    return () => {
-      cancelled = true;
-    };
+    void (async () => {
+      const owner = await appStateService.currentUserId().catch(() => null);
+      if (!owner || !(await aiAllowed(owner))) return;
+      const saved = await loadSavedGuesses(owner);
+      if (session.current === token) {
+        setAiGuesses(saved);
+        setAiOwner(owner);
+      }
+    })();
+    return () => { session.current = token + 1; };
   }, [visible]);
 
   // Ask the AI once per open about each merchant it has not seen, with every signal.
   useEffect(() => {
-    if (!visible || asking) return;
+    if (!visible || asking || !aiOwner) return;
+    const token = session.current;
     const fresh = toAsk.filter((entry) => !askedKeys.current.has(entry.key));
     if (fresh.length === 0 || categoryOptions.length === 0) return;
     for (const entry of fresh) askedKeys.current.add(entry.key);
@@ -145,12 +149,14 @@ export function BatchReviewModal({
     let failed = 0;
     const askBatch = async (batch: typeof fresh) => {
       const keyByName = new Map(batch.map((entry) => [entry.merchant.trim().toLowerCase(), entry.key]));
-      const send = () =>
-        categorizationService.guessMerchants(
+      const send = async () => {
+        if (token !== session.current || await appStateService.currentUserId() !== aiOwner) return [];
+        return categorizationService.guessMerchants(
           batch.map(({ key: _key, ...entry }) => entry),
           categories,
           examples
         );
+      };
       let guesses;
       try {
         guesses = await send();
@@ -163,13 +169,15 @@ export function BatchReviewModal({
         }
       }
       saving = saving.then(async () => {
-        const saved = await loadSavedGuesses();
+        const saved = await loadSavedGuesses(aiOwner);
+        if (token !== session.current || !(await aiAllowed(aiOwner))) return;
         for (const guess of guesses) {
           const key = keyByName.get(guess.merchant.trim().toLowerCase());
           if (key) saved[key] = { splitAt: guess.splitAt, over: guess.over, under: guess.under };
         }
-        await AsyncStorage.setItem(AI_GUESSES_KEY, JSON.stringify(saved));
-        setAiGuesses(saved);
+        if (token !== session.current) return;
+        await AsyncStorage.setItem(AI_CACHE, JSON.stringify({ owner: aiOwner, guesses: saved })).catch(() => {});
+        if (token === session.current) setAiGuesses(saved);
       });
       await saving;
     };
@@ -177,10 +185,11 @@ export function BatchReviewModal({
       for (let batch = batches.shift(); batch; batch = batches.shift()) await askBatch(batch);
     };
     void Promise.all(Array.from({ length: AI_PARALLEL }, worker)).finally(() => {
+      if (token !== session.current) return;
       if (failed > 0) setAiNote(`Penny could not guess ${failed} merchants right now. Sort those by hand.`);
       setAsking(false);
     });
-  }, [visible, asking, toAsk, categoryOptions, examples]);
+  }, [visible, asking, toAsk, categoryOptions, examples, aiOwner]);
 
   // When the AI agrees with what the person picked before, file it without asking.
   useEffect(() => {
@@ -257,7 +266,7 @@ export function BatchReviewModal({
           {rows.length === 0 ? (
             <View style={styles.done}>
               <PennyBadge expression="celebrating" size={72} />
-              <ThemedText type="smallBold">Radar is clear. Every import has a category.</ThemedText>
+              <ThemedText type="smallBold">All caught up. Every charge has a category.</ThemedText>
               <PillButton tone="primary" onPress={close}>
                 Done
               </PillButton>
@@ -294,6 +303,13 @@ export function BatchReviewModal({
                 </View>
               ) : null}
 
+              {!aiOwner && rows.length > 0 && (
+                <ThemedText type="small" themeColor="textSecondary">
+                  {process.env.EXPO_PUBLIC_DATA_SOURCE === 'nhost'
+                    ? 'AI suggestions are off. You can enable them in Settings.'
+                    : 'Demo mode uses your categories and merchant history.'}
+                </ThemedText>
+              )}
               {asking ? (
                 <ThemedText type="small" themeColor="textSecondary">
                   Penny is looking up new merchants…

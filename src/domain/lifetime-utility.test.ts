@@ -401,7 +401,7 @@ describe('afford checks bills, goals, runway, and spread it', () => {
       floorConfigured: true,
     });
     expect(unmetFloor.spread?.every((option) => option.allowed === false)).toBe(true);
-    expect(unmetFloor.spread?.[0].note).toContain('retirement floor');
+    expect(unmetFloor.spread?.[0].note).toContain('retirement savings target');
 
     const shortRunway = evaluateAfford({
       ...base,

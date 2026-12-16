@@ -54,21 +54,21 @@ export const LIFE_STAGE_PLANS: Record<LifeStage, LifeStagePlan> = {
     label: 'Build',
     runwayMonths: 6,
     prepaySpreadPct: 4,
-    tone: 'These years often carry a household. Cash flexibility matters alongside the retirement floor.',
+    tone: 'These years often carry a household. Keep cash available alongside retirement savings.',
   },
   peak: {
     id: 'peak',
     label: 'Peak',
     runwayMonths: 9,
     prepaySpreadPct: 3,
-    tone: 'Peak earning years can fund the floor and keep a cushion without racing to zero on a low-rate balance.',
+    tone: 'Peak earning years can fund retirement savings and keep a cushion without racing to zero on a low-rate balance.',
   },
   'pre-retirement': {
     id: 'pre-retirement',
     label: 'Pre-retirement',
     runwayMonths: 12,
     prepaySpreadPct: 2,
-    tone: 'A shorter path to retirement puts the floor and a longer cash cushion first.',
+    tone: 'A shorter path to retirement puts retirement savings and a longer cash cushion first.',
   },
 };
 
@@ -410,9 +410,9 @@ function snapshotFromPath(
 }
 
 function runwayPhrase(months: number | null): string {
-  if (months == null || !Number.isFinite(months)) return 'Runway isn’t measurable yet.';
+  if (months == null || !Number.isFinite(months)) return 'Cash coverage is unknown.';
   const rounded = months < 10 ? Math.round(months * 10) / 10 : Math.round(months);
-  return `Runway is ${rounded} ${rounded === 1 ? 'month' : 'months'} of fixed bills.`;
+  return `Savings cover ${rounded} ${rounded === 1 ? 'month' : 'months'} of fixed bills.`;
 }
 
 /**
@@ -527,8 +527,8 @@ export function compareExtraDollar(input: {
     `High-APR line is ${highAprCutoffPct(input.savingsApyPct)}% (above cash and a ${LONG_RUN_MARKET_RETURN_PCT}% long-run return).`,
     input.floorConfigured
       ? input.floorSecured
-        ? 'Retirement floor is secured.'
-        : 'Retirement floor is still open.'
+        ? 'Retirement savings are covered.'
+        : 'Your retirement savings target has a shortfall.'
       : 'Retirement contribution isn’t set.',
     `${runwayPhrase(input.runwayMonths)} ${stage.label} target is ${stage.runwayMonths} months.`,
     'Both paths keep paying at least the minimum. Neither path is extra spending.',
@@ -646,7 +646,7 @@ export function philosophyInsights(input: {
       expression: 'thinking',
       priority: 90,
       headline: philosophyInsightCopy.highApr(highApr.name),
-      detail: `That rate sits above cash and a ${LONG_RUN_MARKET_RETURN_PCT}% long-run return. Once the floor and runway are set, extra dollars go there before low-rate balances.`,
+      detail: `That rate sits above cash and a ${LONG_RUN_MARKET_RETURN_PCT}% long-run return. Once retirement and emergency savings are covered, extra dollars go there before low-rate balances.`,
     });
   }
 
@@ -692,7 +692,7 @@ export function philosophyInsights(input: {
         expression: 'happy',
         priority: 46,
         headline: philosophyInsightCopy.shrinkingReal(lighter.name, formatMoney(lighter.realInTenYears)),
-        detail: `Inflation is ${input.inflationRatePct}% in your flight path. The nominal payment does not change. ${stage.tone}`,
+        detail: `Inflation is ${input.inflationRatePct}% in your retirement plan. The nominal payment does not change. ${stage.tone}`,
       });
     }
   }
@@ -715,13 +715,13 @@ export function lifetimeUtilityBadges(input: {
   return [
     {
       id: 'floor-secured',
-      title: 'Floor Secured',
-      requirement: 'Cover the retirement floor for the month',
+      title: 'Retirement Target Met',
+      requirement: 'Cover this month’s retirement savings target',
       unlocked: input.floorSecured,
     },
     {
       id: 'three-month-runway',
-      title: 'Three-Month Runway',
+      title: 'Three Months of Savings',
       requirement: 'Keep 3 months of fixed bills in cash',
       unlocked: runway != null && Number.isFinite(runway) && runway + 1e-9 >= 3,
     },

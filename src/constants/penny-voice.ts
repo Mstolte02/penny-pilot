@@ -37,21 +37,21 @@ export const affordVerdicts = {
  * and nothing here nudges extra spending while those are still open.
  */
 export const lifetimeCopy = {
-  flightPathTitle: 'Flight path',
+  flightPathTitle: 'Retirement plan',
   flightPathBody:
-    'A few numbers so Penny can protect a retirement floor and keep the assumptions in the open. You can change these anytime.',
-  floorSecured: 'Floor secured',
-  floorOpen: 'Floor still open',
-  floorUnset: 'Floor not set',
-  freeToLive: 'Free to live',
+    'Set your retirement contribution and income estimates. You can change them anytime.',
+  floorSecured: 'Covered',
+  floorOpen: 'Shortfall',
+  floorUnset: 'Unset',
+  freeToLive: 'Left after your plan',
   freeToLiveSecured:
-    'Left after bills, the flexible budget, and your retirement floor. Yours for today, for cash on hand, or for goals.',
+    'Left after bills, planned spending and retirement savings.',
   freeToLiveUnset:
     'This is income minus the plan. Set a retirement % before treating it as extra spending money.',
-  freeToLiveOpen: 'The retirement floor isn’t covered yet, so this isn’t extra spending money.',
-  runway: 'Runway',
-  runwayNoCash: 'Link a bank to measure runway.',
-  runwayNoBills: 'Add fixed bills to measure runway.',
+  freeToLiveOpen: 'Your plan still needs room for retirement savings.',
+  runway: 'Emergency savings',
+  runwayNoCash: 'Link a bank to estimate how long your savings would cover bills.',
+  runwayNoBills: 'Add fixed bills to see how many months your savings cover.',
   runwayMeterNote: 'A full meter is 6 months of fixed bills.',
   dueDateUnknown: 'Due date unknown',
   spreadPrompt: 'One month is tight. You can spread a one-time cost across several months.',
@@ -65,36 +65,34 @@ export const lifetimeCopy = {
 
 /** Extra-dollar simulator. Floor and runway first; high APR stays a priority; no shame. */
 export const extraDollarCopy = {
-  floorFirstTitle: 'Floor first',
+  floorFirstTitle: 'Retirement savings',
   floorOpen: (highApr: boolean) =>
-    highApr
-      ? 'The retirement floor is still open, so this extra dollar funds the floor before extra payoff. The balance is also high-APR, which becomes the priority once the floor is covered. The minimum payment stays on schedule.'
-      : 'The retirement floor is still open, so this extra dollar funds the floor before extra payoff or a bigger cash pile. The minimum payment stays on schedule.',
+    'This plan covers the gap in your retirement savings before adding extra debt payments. ' +
+    (highApr ? 'High-interest debt comes next. ' : '') + 'Minimum payments continue.',
   floorUnset: (highApr: boolean) =>
-    highApr
-      ? 'Set a retirement contribution before treating this as extra. The balance is high-APR, so it is next once the floor exists. Nothing here is spending money.'
-      : 'Set a retirement contribution before choosing extra payoff or extra cash. Penny won’t treat this dollar as spending money until the floor exists.',
-  runwayFirstTitle: 'Runway first',
+    'Set a retirement contribution to see what remains for savings or extra payments.' +
+    (highApr ? ' This debt has a high interest rate.' : ''),
+  runwayFirstTitle: 'Build emergency savings',
   runwayFirst: (months: number | null, target: number) => {
     const current =
       months == null || !Number.isFinite(months)
-        ? 'Runway isn’t measurable yet'
-        : `Runway is about ${months < 10 ? Math.round(months * 10) / 10 : Math.round(months)} months`;
-    return `${current}, under the ${target}-month cushion for this stage. The extra dollar builds that cushion. The minimum payment stays on schedule, and this isn’t a reason to spend more.`;
+        ? 'Add your cash balance and bills to estimate how long savings would last.'
+        : `Your cash covers about ${Math.round(months * 10) / 10} months of bills.`;
+    return `${current} This plan builds a ${target}-month cushion while keeping up with minimum payments.`;
   },
   highAprTitle: 'High-APR priority',
   highAprPrepay:
-    'This rate is well above cash and a long-run market return. With the floor and runway in place, extra payoff comes before parking more cash. The minimum payment was never optional.',
-  prepayTitle: 'Prepay-first',
+    'This rate is well above cash and a long-run market return. This plan prioritizes extra payments after retirement and emergency savings.',
+  prepayTitle: 'Pay down debt',
   prepayFirst:
-    'Next to your savings APY, this rate is high enough that extra payoff costs less than holding the cash. The floor and runway are already covered.',
-  liquidityTitle: 'Liquidity-first',
+    'Next to your savings APY, this rate is high enough that extra payoff costs less than holding the cash. The plan already covers retirement and emergency savings.',
+  liquidityTitle: 'Keep cash',
   liquidityFirst:
-    'This rate is manageable. With the floor and runway covered, keeping the extra dollar liquid beats rushing a low-rate balance to zero. The scheduled payment continues.',
+    'This rate is manageable. This plan keeps extra cash available for unexpected bills. The scheduled payment continues.',
   needAprTitle: 'APR needed',
   needApr: (card: boolean) =>
     card
-      ? 'A credit card is a high-APR priority even before the rate is typed in. Add the APR to see the interest math. The floor still comes first if it isn’t covered.'
+      ? 'A credit card is a high-APR priority even before the rate is typed in. Add the APR to see the interest math. The plan accounts for retirement savings first.'
       : 'Add the APR to compare interest. Penny won’t guess a rate, and won’t suggest spending the extra dollar.',
   unpayableTitle: 'Payment is short of interest',
   unpayable:
@@ -102,10 +100,10 @@ export const extraDollarCopy = {
 } as const;
 
 export const philosophyInsightCopy = {
-  floorSecured: 'Retirement floor is secured this month. That contribution is protected.',
-  floorOpen: 'The retirement floor is still open. Extra dollars go there before new spending or extra payoff.',
+  floorSecured: 'This month’s plan covers your retirement contribution.',
+  floorOpen: 'Your plan has a gap in retirement savings. Extra money goes there first.',
   highApr: (name: string) =>
-    `${name} is a high-APR priority. Extra payoff belongs there once the floor and runway are set.`,
+    `${name} is a high-APR priority. Extra payoff belongs there once retirement and emergency savings are covered.`,
   manageable: (name: string) =>
     `${name} is a manageable, low-rate payment. Keeping the schedule is enough. There is no prize for suffering through extra payoff.`,
   shrinkingShare: (name: string, today: string, later: string) =>
@@ -117,7 +115,7 @@ export const philosophyInsightCopy = {
 export const obligationCopy = {
   segmentSubtitle: 'Fixed debt and housing payments, in today’s dollars, as pay and prices change.',
   flatComparison: 'The flat line keeps today’s income. The career curve uses expected income in 10 years.',
-  todaysDollarsOn: 'Balances are in today’s dollars, using flight-path inflation.',
+  todaysDollarsOn: 'Balances are in today’s dollars, using your inflation estimate.',
   todaysDollarsOff: 'Balances are nominal dollars, the numbers on the statement.',
 } as const;
 

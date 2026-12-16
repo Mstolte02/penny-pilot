@@ -351,7 +351,7 @@ export default function LogbookScreen() {
   const yearWord = compoundYears === 1 ? 'year' : 'years';
   const horizonNote =
     lifeProfile.age == null
-      ? `${compoundYears} ${yearWord}, until an age is set on the flight path`
+      ? `${compoundYears} ${yearWord}, until an age is set in your retirement plan`
       : lifeProfile.age >= DEFAULT_RETIREMENT_AGE
         ? `${compoundYears} ${yearWord}, already at the retirement age of ${DEFAULT_RETIREMENT_AGE}`
         : `${compoundYears} ${yearWord} to age ${DEFAULT_RETIREMENT_AGE}`;
@@ -376,7 +376,7 @@ export default function LogbookScreen() {
 
   return (
     <Screen
-      eyebrow="Logbook"
+      eyebrow="Penny Pilot"
       title="Reports"
       subtitle="Monthly reports, obligations, and net worth"
       mascot={<PennyBadge expression={netUp ? 'onTrack' : 'thinking'} />}
@@ -767,7 +767,7 @@ export default function LogbookScreen() {
             Why 7%? It&apos;s the long-run average of a broad stock index fund, for money you
             won&apos;t touch for 5+ years. Keep short-term money, like your emergency and home
             funds, in a high-yield savings account: around{' '}
-            {lifeProfile.savingsApyPct.toFixed(1)}% APY in your flight path, with no market
+            {lifeProfile.savingsApyPct.toFixed(1)}% APY in your retirement plan, with no market
             swings. Markets drop some years. Staying invested is what earns the average.
           </SpeechBubble>
         </ScrollView>

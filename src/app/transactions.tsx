@@ -1050,8 +1050,8 @@ export default function TransactionsScreen() {
           setCategoryEditFor(null);
         }}
       />
-      <BatchReviewModal
-        visible={batchReviewOpen}
+      {batchReviewOpen && <BatchReviewModal
+        visible
         rows={localReviewItems}
         allTransactions={storeTransactions}
         categoryOptions={categoryOptions}
@@ -1059,7 +1059,7 @@ export default function TransactionsScreen() {
         onApplyGroup={applyGroupCategory}
         onRestore={restoreFiled}
         onOneAtATime={openOneAtATime}
-      />
+      />}
       <LocalReviewModal
         visible={localReviewOpen}
         transactions={oneByOneItems}

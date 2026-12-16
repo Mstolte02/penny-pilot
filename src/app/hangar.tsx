@@ -222,7 +222,7 @@ export default function HangarScreen() {
           Tools
         </ThemedText>
         <View style={styles.grid}>
-          {tiles.map((tile) => {
+          {tiles.filter(tile => tile.state !== 'later').map((tile) => {
             const dim = tile.state !== 'active';
             return (
               <Pressable

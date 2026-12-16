@@ -199,7 +199,7 @@ export default function TodayScreen() {
         ) : null}
         <View style={[styles.hero, { backgroundColor: COCKPIT_NAVY }]}>
           <ThemedText type="small" style={{ color: theme.stitch }}>
-            {check?.left != null ? 'Today’s limit through payday' : 'Today’s budget estimate'}
+            Today’s budget estimate
           </ThemedText>
           <ThemedText type="hero" numberOfLines={1} adjustsFontSizeToFit style={[styles.amount, { color: overBy > 0 ? '#F2A38F' : '#F3EBDD' }]}>
             {formatMoney(today, 2)}
@@ -217,7 +217,9 @@ export default function TodayScreen() {
               ? `Over by ${formatMoney(overBy)} this month`
               : check?.left != null && check.left < 0
                 ? `${formatMoney(-check.left, 2)} short after bills and reserves`
-                : `${formatMoney(view.safe.remaining, 2)} in the plan over ${view.safe.daysLeft} days`}
+                : check?.perDay != null && check.perDay < view.safe.remaining / Math.max(view.safe.daysLeft, 1)
+                  ? `${formatMoney(check.left ?? 0, 2)} after bills and reserves until payday in ${check.days} ${check.days === 1 ? 'day' : 'days'}`
+                  : `${formatMoney(view.safe.remaining, 2)} in the plan over ${view.safe.daysLeft} ${view.safe.daysLeft === 1 ? 'day' : 'days'}`}
           </ThemedText>
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: details }}
             onPress={() => setDetails(value => !value)} style={{ paddingVertical: 6 }}>
@@ -248,7 +250,7 @@ export default function TodayScreen() {
         {details ? <DailyBreakdown plan={numbers} /> : (
           <Pressable accessibilityRole="button" onPress={() => setDetails(true)} style={{ paddingVertical: 5 }}>
             <ThemedText type="smallBold" themeColor="primary" style={styles.center}>
-              {check ? check.left == null ? 'Payday set · checking balance unavailable' : 'View bills through payday'
+              {check ? check.left == null ? 'Preview payday with a checking balance' : 'See what’s due before payday'
                 : lifeProfile.nextPayday ? 'Update your next payday' : 'Check your budget against payday'}
             </ThemedText>
           </Pressable>
@@ -265,7 +267,7 @@ export default function TodayScreen() {
               {formatMoney(view.left)}
             </ThemedText>
             <ThemedText type="small" style={{ color: view.left >= 0 ? theme.success : theme.danger }}>
-              {view.income > view.landed ? 'incl. expected pay' : 'recorded pay'}
+              {view.income > view.landed ? 'month incl. expected pay' : 'month · pay received'}
             </ThemedText>
           </Pressable>
           <Pressable

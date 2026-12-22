@@ -135,7 +135,8 @@ export default function TodayScreen() {
   const [weeklyOpen, setWeeklyOpen] = useState(false);
   const weekly = useMemo(() => weekReview(transactions, calendarDay), [transactions, calendarDay]);
   const overBy = view.safe.remaining < 0 ? Math.abs(view.safe.remaining) : 0;
-  const fuel = view.safe.flexBudget > 0 ? Math.min(1, Math.max(0, view.safe.remaining / view.safe.flexBudget)) : 0;
+  const spendable = view.safe.limitedByIncome ? view.safe.affordable ?? 0 : view.safe.flexBudget;
+  const fuel = spendable > 0 ? Math.min(1, Math.max(0, view.safe.remaining / spendable)) : 0;
   const todayDate = now.getDate();
   const monthShare = todayDate / (daysInMonthOf(view.safe.month) || 30);
   const weekBills = useMemo(() => upcomingCosts(planLines, transactions, calendarDay, daysFrom(calendarDay, 6))
@@ -226,12 +227,14 @@ export default function TodayScreen() {
           </View>
           <ThemedText type="small" style={styles.heroNote}>
             {overBy > 0
-              ? `Over by ${formatMoney(overBy)} this month`
+              ? view.safe.limitedByIncome && view.safe.planRemaining >= 0
+                ? `${formatMoney(overBy)} more than this month’s pay covers`
+                : `Over by ${formatMoney(overBy)} this month`
               : check?.left != null && check.left < 0
                 ? `${formatMoney(-check.left, 2)} short after bills and reserves`
                 : check?.perDay != null && check.perDay < view.safe.remaining / Math.max(view.safe.daysLeft, 1)
                   ? `${formatMoney(check.left ?? 0, 2)} after bills and reserves until payday in ${check.days} ${check.days === 1 ? 'day' : 'days'}`
-                  : `${formatMoney(view.safe.remaining, 2)} in the plan over ${view.safe.daysLeft} ${view.safe.daysLeft === 1 ? 'day' : 'days'}`}
+                  : `${formatMoney(view.safe.remaining, 2)} ${view.safe.limitedByIncome ? 'of your pay left' : 'in the plan'} over ${view.safe.daysLeft} ${view.safe.daysLeft === 1 ? 'day' : 'days'}`}
           </ThemedText>
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: details }}
             onPress={() => setDetails(value => !value)} style={{ paddingVertical: 6 }}>

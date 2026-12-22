@@ -40,6 +40,7 @@ import {
   planSyncAction,
   resolveSaveConflict,
 } from '@/services/cloud-sync';
+import { currentNhostUserId } from '@/services/nhost-client';
 import { userFacingError } from '@/services/user-facing-error';
 import { appStateService, authService, bankSyncService } from '@/services';
 import { suggestBudget, applySuggestedPlan, rememberAutoPlan, type RecurringStream } from '@/domain/suggested-budget';
@@ -578,6 +579,8 @@ export function FinanceProvider({ children }: PropsWithChildren) {
   const bankBusy = useRef(false);
   /** False until the account copy has been adopted. Derived drafts wait for that. */
   const syncReady = useRef(false);
+  /** Starts the account sync again after a failed launch. No-op while one is running. */
+  const retryAccount = useRef<() => void>(() => undefined);
   const bankFollowUp = useRef<{ sync?: boolean; fillEmptyLines?: boolean; historyPending?: boolean } | null>(null);
   const [syncEpoch, setSyncEpoch] = useState(0);
 
@@ -593,6 +596,12 @@ export function FinanceProvider({ children }: PropsWithChildren) {
     // before the saved plan was adopted. Hold it until that adoption finishes.
     if (!syncReady.current || bankBusy.current) {
       bankFollowUp.current = options;
+      // An asked-for sync used to stop here without a word when launch could not reach
+      // the account. Try the account again; a success runs the waiting sync.
+      if (!syncReady.current && options.sync) {
+        setBankSync((previous) => ({ ...previous, status: 'syncing', message: null }));
+        retryAccount.current();
+      }
       return;
     }
     bankBusy.current = true;
@@ -1033,25 +1042,38 @@ export function FinanceProvider({ children }: PropsWithChildren) {
         cloudVersion.current = null;
         syncReady.current = false;
         reconcileFor.current = null;
+        setBankSync((previous) => ({ ...previous, status: 'signed-out', message: null }));
         return;
       }
       // Already lined up, or a second auth callback arrived before the first reconcile finished.
       if (syncReady.current && cloudUser.current === userId) return;
       if (reconcileFor.current === userId) return;
       reconcileFor.current = userId;
-      reconcileWithCloud(userId).catch(() => {
+      reconcileWithCloud(userId).catch((error) => {
         // Offline or the server is down: keep working locally and try again next time.
         if (cancelled || reconcileFor.current !== userId) return;
         reconcileFor.current = null;
         cloudUser.current = null;
         syncReady.current = false;
+        setBankSync((previous) => ({
+          ...previous,
+          status: 'error',
+          message: userFacingError(error, 'Could not reach your account. Check your connection and try again.'),
+        }));
       });
     };
+    retryAccount.current = () => start(currentNhostUserId());
+    // Coming back to the app is a good time to retry a launch that failed.
+    const foreground = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && !syncReady.current) retryAccount.current();
+    });
     // onAuthChange reports the current user itself. Calling currentUserId() as well
     // started two reconciles, and the second save opened the plan prompt.
     const unsubscribe = appStateService.onAuthChange(start);
     return () => {
       cancelled = true;
+      foreground.remove();
+      retryAccount.current = () => undefined;
       unsubscribe();
     };
   }, [ready, reconcileWithCloud]);

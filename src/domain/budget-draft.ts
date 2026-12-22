@@ -165,9 +165,10 @@ export function draftSafeToSpend(
   lines: DraftLine[],
   transactions: MobileTransaction[],
   now: Date = new Date(),
-  monthlySetAside = 0
+  monthlySetAside = 0,
+  pay: { monthlyIncome?: number; billsToGo?: number } = {}
 ) {
-  return safeToSpendToday(draftToBudgetPlan(lines), transactions, now, monthlySetAside);
+  return safeToSpendToday(draftToBudgetPlan(lines), transactions, now, { monthlySetAside, ...pay });
 }
 
 export function draftIsTight(perDay: number) {

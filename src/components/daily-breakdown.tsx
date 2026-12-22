@@ -31,6 +31,12 @@ export function DailyBreakdown({ plan }: { plan: ReturnType<typeof useDailyPlan>
   return <Card>
     <ThemedText type="section">How today adds up</ThemedText>
     <Amount label="Monthly flexible budget" value={safe.flexBudget} />
+    {safe.limitedByIncome && <>
+      <Amount label="Monthly pay less fixed bills" value={safe.affordable ?? 0} />
+      <ThemedText type="small" themeColor="textSecondary">
+        Your plan is bigger than your pay after bills, so Penny uses the lower amount.
+      </ThemedText>
+    </>}
     <Amount label="Monthly set-asides" value={-safe.setAside} />
     {safe.prorated && <ThemedText type="small" themeColor="textSecondary">
       Partial month · {formatMoney(safe.remaining + safe.flexSpent, 2)} counted for the days covered by your plan.

@@ -10,9 +10,10 @@ import { Nunito_700Bold } from '@expo-google-fonts/nunito/700Bold';
 import { Nunito_800ExtraBold } from '@expo-google-fonts/nunito/800ExtraBold';
 import { Nunito_900Black } from '@expo-google-fonts/nunito/900Black';
 import { useFonts } from 'expo-font';
-import { DarkTheme, DefaultTheme, ThemeProvider, usePathname } from 'expo-router';
+import { DarkTheme, DefaultTheme, ThemeProvider, usePathname, type ErrorBoundaryProps } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Platform } from 'react-native';
+import { Platform, Pressable, Text, View } from 'react-native';
+import Constants from 'expo-constants';
 import { Landing } from '@/components/landing';
 import { StatusBar } from 'expo-status-bar';
 
@@ -48,6 +49,32 @@ function navigationTheme(scheme: 'light' | 'dark') {
       heavy: { ...base.fonts.heavy, fontFamily: 'Nunito_900Black' },
     },
   };
+}
+
+/**
+ * Shown when a screen fails to draw. It uses no app theme or store, because either
+ * could be what failed. The code line is for a beta tester's screenshot.
+ */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  return (
+    <View style={{ flex: 1, justifyContent: 'center', gap: 16, padding: 24, backgroundColor: '#F3EBDD' }}>
+      <Text accessibilityRole="header" style={{ fontSize: 24, fontWeight: '700', color: '#1B2742' }}>
+        Penny hit a problem
+      </Text>
+      <Text style={{ fontSize: 16, lineHeight: 23, color: '#1B2742' }}>
+        Tap Try again. If this comes back, send a screenshot of this page through TestFlight.
+      </Text>
+      <Text selectable style={{ fontSize: 13, color: '#5B5548' }}>
+        {Constants.expoConfig?.version ?? ''} · {error.name}: {error.message.slice(0, 200)}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => void retry()}
+        style={{ backgroundColor: '#1B2742', borderRadius: 4, padding: 16, alignItems: 'center' }}>
+        <Text style={{ color: '#F3EBDD', fontSize: 16, fontWeight: '700' }}>Try again</Text>
+      </Pressable>
+    </View>
+  );
 }
 
 const pageNames: Record<string, string> = {

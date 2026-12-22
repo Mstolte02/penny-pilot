@@ -83,7 +83,9 @@
     },
     "minimatch@^10": "11.0.12",
     "glob": "14.0.6",
-    "test-exclude": "8.0.0"
+    "test-exclude": "8.0.0",
+    "plist": "5.2.2",
+    "parse5": "8.1.1"
   },
   "private": true
 }

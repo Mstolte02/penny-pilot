@@ -4,10 +4,11 @@ import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { checkingAvailable, dailyLimit, paydayPlan } from '@/domain/daily-plan';
 
-import { billsForMonth } from '@/domain/lifetime-utility';
+import { billsForMonth, observedMonthlyIncome } from '@/domain/lifetime-utility';
 import {
   monthKey,
   safeToSpendToday,
+  todayLocal,
   type MobileTransaction,
   type SafeToSpend,
 } from '@/domain/mobile-finance';
@@ -66,24 +67,30 @@ export function computeSafeToSpend(input: SafeToSpendInput): SafeToSpendView {
   const off = new Set(input.setAsideOff);
   const setAsideMonthly = monthlySetAsideTotal(setAsides, off);
   const spending = spendingRows(input.transactions);
+  const billsToGo = billsForMonth(input.planLines, spending, now)
+    .filter((bill) => !bill.paid)
+    .reduce((sum, bill) => sum + bill.amount, 0);
+  const landed = input.transactions
+    .filter((row) => row.type === 'income' && monthKey(row.date) === monthKey(todayLocal(now)))
+    .reduce((sum, row) => sum + row.moneyIn, 0);
+  // Pay the person gave comes first, then the average of past full months. A first
+  // paycheck on its own is not a month of pay, so it sets no limit.
+  const stated = Number(input.expectedMonthlyIncome) > 0 ? Number(input.expectedMonthlyIncome) : 0;
+  const usual = stated || observedMonthlyIncome(input.transactions, now);
+  const monthlyIncome = usual > 0 ? Math.max(landed, usual) : undefined;
   const safe = safeToSpendToday(planFromLines(input.planLines), spending, now, {
     monthlySetAside: setAsideMonthly,
     manualStart: input.manualStart,
     setAsideMerchants: setAsideMerchants(setAsides, off),
+    monthlyIncome,
+    billsToGo,
   });
 
   const thisMonth = input.transactions.filter((row) => monthKey(row.date) === safe.month);
-  const landed = thisMonth
-    .filter((row) => row.type === 'income')
-    .reduce((sum, row) => sum + row.moneyIn, 0);
-  const expected = Number(input.expectedMonthlyIncome) > 0 ? Number(input.expectedMonthlyIncome) : 0;
-  const income = Math.max(landed, expected);
+  const income = monthlyIncome ?? landed;
   const spent = thisMonth
     .filter((row) => row.type === 'expense')
     .reduce((sum, row) => sum + row.moneyOut, 0);
-  const billsToGo = billsForMonth(input.planLines, spending, now)
-    .filter((bill) => !bill.paid)
-    .reduce((sum, bill) => sum + bill.amount, 0);
 
   return {
     safe,

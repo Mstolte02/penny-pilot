@@ -48,6 +48,7 @@ import {
   resolveWizardStep,
 } from '@/domain/setup-wizard';
 import { rememberAutoPlan, suggestBudget } from '@/domain/suggested-budget';
+import { billsForMonth } from '@/domain/lifetime-utility';
 import { useConsent } from '@/hooks/use-consent';
 import { useTheme } from '@/hooks/use-theme';
 import { authService, financeDataService } from '@/services';
@@ -338,7 +339,12 @@ export default function SetupScreen() {
   const previewPlan = manualReady ? manualDraft(pay, mainBill, billName) : null;
   const previewDaily = previewPlan ? draftSafeToSpend(previewPlan.lines, [], new Date(), setAsideMonthly).perDay : 0;
   const planLinesForDraft = omitYearlyBillLines(draftLines, enabledSetAsides);
-  const safe = draftSafeToSpend(planLinesForDraft, realTransactions, new Date(), setAsideMonthly);
+  // Same pay limit as Today, so the approved plan opens on the number shown here.
+  const safe = draftSafeToSpend(planLinesForDraft, realTransactions, new Date(), setAsideMonthly, {
+    monthlyIncome: incomeMonthly,
+    billsToGo: billsForMonth(planLinesForDraft, realTransactions).filter((bill) => !bill.paid)
+      .reduce((sum, bill) => sum + bill.amount, 0),
+  });
   const bills = presentBills(planLinesForDraft);
   const flexible = flexibleMonthly(planLinesForDraft);
   const tight = draftIsTight(safe.perDay);

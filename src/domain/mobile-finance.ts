@@ -141,7 +141,14 @@ export type SafeToSpend = {
   appliedSetAside: number;
   /** Monthly amount held back for yearly and planned one-time costs. */
   setAside: number;
+  /** Money left to split over the days: the lower of the plan and what pay covers. */
   remaining: number;
+  /** What the plan alone would leave, before the pay limit. */
+  planRemaining: number;
+  /** The flexible budget pay can cover, or null when monthly pay is not known. */
+  affordable: number | null;
+  /** True when pay, not the plan, sets `remaining`. */
+  limitedByIncome: boolean;
   daysLeft: number;
   perDay: number;
   dailyTarget: number;
@@ -160,6 +167,13 @@ export type SafeToSpendOptions = {
    * set-aside, so they do not also count against the flexible money.
    */
   setAsideMerchants?: string[];
+  /**
+   * Expected pay for the whole month. Leave it out when only a first paycheck is known,
+   * because half a month of pay would wrongly squeeze the number.
+   */
+  monthlyIncome?: number;
+  /** Fixed bills not paid yet this month. Used with `monthlyIncome`. */
+  billsToGo?: number;
 };
 
 function spendKey(value: string) {
@@ -178,6 +192,9 @@ function spendKey(value: string) {
  * The flexible budget is the plan: the amounts on the person's flexible lines. History
  * only drafts those amounts; it does not replace them here. Charges still waiting for a
  * category count as flexible spend, so money out lowers the number before it is sorted.
+ *
+ * A plan can promise more than the person earns. With `monthlyIncome`, the flexible
+ * budget is held to pay less fixed bills (paid and still to come).
  *
  * `monthlySetAside` is the monthly slice of yearly and planned one-time costs. It comes
  * out of the flexible money before the daily number is split, so a once-a-year bill is
@@ -209,9 +226,11 @@ export function safeToSpendToday(
   }
 
   const setAsideMerchants = new Set((settings.setAsideMerchants ?? []).map(spendKey).filter(Boolean));
+  const fromSetAside = (transaction: MobileTransaction) =>
+    setAsideMerchants.size > 0 && setAsideMerchants.has(spendKey(transaction.item ?? ''));
   const isFlexible = (transaction: MobileTransaction) => {
     if (transaction.type !== 'expense') return false;
-    if (setAsideMerchants.size > 0 && setAsideMerchants.has(spendKey(transaction.item ?? ''))) return false;
+    if (fromSetAside(transaction)) return false;
     // A manual or newly categorized expense may have no matching plan line.
     // Only exclude payments accounted for by the fixed bill ledger.
     if (fixedNames.has(transaction.item)) return false;
@@ -244,7 +263,18 @@ export function safeToSpendToday(
     : thisMonth.some(row => row.date < today) ? 1 : dayOfMonth;
   const prorated = firstDay > 1;
   const share = prorated ? (totalDays - firstDay + 1) / totalDays : 1;
-  const remaining = (flexBudget - setAside) * share - flexSpent;
+  const planRemaining = (flexBudget - setAside) * share - flexSpent;
+
+  const monthlyIncome = Number(settings.monthlyIncome ?? 0);
+  let affordable: number | null = null;
+  if (Number.isFinite(monthlyIncome) && monthlyIncome > 0) {
+    const fixedPaid = thisMonth
+      .filter((row) => row.type === 'expense' && !isFlexible(row) && !fromSetAside(row))
+      .reduce((sum, row) => sum + row.moneyOut, 0);
+    affordable = monthlyIncome - fixedPaid - Math.max(0, Number(settings.billsToGo) || 0);
+  }
+  const limitedByIncome = affordable != null && affordable < flexBudget - 0.005;
+  const remaining = limitedByIncome ? ((affordable ?? 0) - setAside) * share - flexSpent : planRemaining;
 
   return {
     month,
@@ -254,6 +284,9 @@ export function safeToSpendToday(
     appliedSetAside: setAside * share,
     setAside,
     remaining,
+    planRemaining,
+    affordable,
+    limitedByIncome,
     daysLeft,
     perDay: remaining / daysLeft,
     dailyTarget: totalDays > 0 ? flexBudget / totalDays : 0,
